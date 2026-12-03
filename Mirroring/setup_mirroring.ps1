@@ -35,6 +35,16 @@ if (-not (Test-Path -LiteralPath $modelPath)) {
         if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
     }
 }
+$handModelPath = Join-Path $modelDir 'hand_landmarker.task'
+if (-not (Test-Path -LiteralPath $handModelPath)) {
+    $partial = "$handModelPath.download"
+    try {
+        Invoke-WebRequest -Uri 'https://huggingface.co/litert-community/MediaPipe-HandLandmarker-Full/resolve/main/hand_landmarker.task' -OutFile $partial
+        Move-Item -LiteralPath $partial -Destination $handModelPath
+    } finally {
+        if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
+    }
+}
 & $venvPython -m pip check
 if ($LASTEXITCODE -ne 0) { throw 'Paketabhaengigkeiten sind inkonsistent.' }
 Write-Host 'Mirroring-Setup erfolgreich. Der Dienst und die Kamera sind noch aus.'
