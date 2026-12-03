@@ -15,11 +15,17 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
     private Text percentageText;
     private Text statusText;
     private int lastTrackedParts = -1;
+    private EVAHandMirroring hands;
 
     private void Awake()
     {
         if (receiver == null) receiver = FindFirstObjectByType<EVAPoseReceiver>();
         if (mirroring == null) mirroring = FindFirstObjectByType<EVAUpperBodyMirroring>();
+        if (mirroring != null)
+        {
+            hands = mirroring.GetComponent<EVAHandMirroring>();
+            if (hands == null) hands = mirroring.gameObject.AddComponent<EVAHandMirroring>();
+        }
         BuildOverlay();
     }
 
@@ -51,15 +57,29 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
             return;
         }
         int parts = (mirroring.TracksLeftArm ? 1 : 0) | (mirroring.TracksRightArm ? 2 : 0)
-            | (mirroring.TracksTorso ? 4 : 0) | (mirroring.TracksHead ? 8 : 0);
+            | (mirroring.TracksTorso ? 4 : 0) | (mirroring.TracksHead ? 8 : 0)
+            | (hands && hands.TracksLeftHand ? 16 : 0) | (hands && hands.TracksRightHand ? 32 : 0);
+        var legs = mirroring.Legs;
+        if (legs.Ready)
+            parts |= 64 | (legs.Left.tracked ? 128 : 0) | (legs.Left.footTracked ? 256 : 0)
+                | (legs.Right.tracked ? 512 : 0) | (legs.Right.footTracked ? 1024 : 0);
         if (parts == lastTrackedParts) return;
         lastTrackedParts = parts;
-        var tracked = new System.Collections.Generic.List<string>(4);
+        var tracked = new System.Collections.Generic.List<string>(6);
         if (mirroring.TracksLeftArm) tracked.Add("Arm L");
         if (mirroring.TracksRightArm) tracked.Add("Arm R");
         if (mirroring.TracksTorso) tracked.Add("Rumpf");
         if (mirroring.TracksHead) tracked.Add("Kopf");
+        if (hands && hands.TracksLeftHand) tracked.Add("Hand L");
+        if (hands && hands.TracksRightHand) tracked.Add("Hand R");
         statusText.text = parts == 0 ? "Keine Körperregion erkannt" : "EVA · " + string.Join(" · ", tracked);
+        if (legs.Ready)
+        {
+            string Side(EVALowerBodyMirroring.Leg leg) =>
+                leg.footTracked ? "Bein + Fuß" : leg.tracked ? "Bein" : "verdeckt";
+            statusText.text += "\nLinks: " + Side(legs.Left) + "   Rechts: " + Side(legs.Right);
+        }
+        else statusText.text += "\nBeine: beide Füße 1 s ruhig und sichtbar halten";
     }
 
     private void BuildOverlay()
@@ -83,7 +103,7 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
         panel.anchorMin = panel.anchorMax = new Vector2(0f, 1f);
         panel.pivot = new Vector2(0f, 1f);
         panel.anchoredPosition = new Vector2(28f, -28f);
-        panel.sizeDelta = new Vector2(450f, 324f);
+        panel.sizeDelta = new Vector2(450f, 352f);
         panel.gameObject.AddComponent<Image>().color = new Color(0.035f, 0.055f, 0.09f, 0.93f);
 
         CreateText("Title", panel, "Spiegelungsstärke", 26, new Vector2(22f, -15f),
@@ -91,7 +111,7 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
         percentageText = CreateText("Percentage", panel, "70 %", 23,
             new Vector2(352f, -63f), new Vector2(75f, 35f), Color.white);
         statusText = CreateText("Status", panel, "Pose-Dienst nicht verbunden", 18,
-            new Vector2(22f, -248f), new Vector2(410f, 62f), new Color(0.72f, 0.84f, 0.96f));
+            new Vector2(22f, -248f), new Vector2(410f, 98f), new Color(0.72f, 0.84f, 0.96f));
 
         strengthSlider = CreateSlider("Strength Slider", panel, -74f);
         strengthSlider.onValueChanged.AddListener(value =>
@@ -129,6 +149,12 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
 
     private void BuildPoseDiagram()
     {
+        var animations = mirroring ? mirroring.GetComponent<EVAAnimationController>() : null;
+        var overlay = CreateRect("Joints on avatar", canvasObject.transform);
+        Stretch(overlay, Vector2.zero, Vector2.zero);
+        overlay.SetAsFirstSibling();
+        overlay.gameObject.AddComponent<EVAPoseDiagram>().ConfigureOverlay(animations, Camera.main);
+        overlay.gameObject.SetActive(false);
         var panel = CreateRect("Pose comparison", canvasObject.transform);
         panel.anchorMin = panel.anchorMax = panel.pivot = Vector2.one;
         panel.anchoredPosition = new Vector2(-28,-28);
@@ -142,17 +168,17 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
         var plot = CreateRect("Diagram", panel);
         Stretch(plot,new Vector2(8,48),new Vector2(-8,-36));
         var diagram = plot.gameObject.AddComponent<EVAPoseDiagram>();
-        diagram.Configure(receiver, mirroring ? mirroring.GetComponent<EVAAnimationController>() : null);
+        diagram.Configure(receiver, animations);
 
         var switcher = CreateRect("Change view", panel);
         switcher.anchorMin = switcher.anchorMax = switcher.pivot = Vector2.zero;
         switcher.anchoredPosition = new Vector2(12,8);
-        switcher.sizeDelta = new Vector2(536,36);
+        switcher.sizeDelta = new Vector2(280,36);
         var background = switcher.gameObject.AddComponent<Image>();
         background.color = new Color(.14f,.28f,.4f);
         var button = switcher.gameObject.AddComponent<Button>();
         button.targetGraphic = background;
-        var label = CreateText("View", switcher, "Frontansicht · zur Seitenansicht wechseln", 18,
+        var label = CreateText("View", switcher, "Zur Seitenansicht wechseln", 18,
             Vector2.zero, switcher.sizeDelta, Color.white);
         label.alignment = TextAnchor.MiddleCenter;
         bool side = false;
@@ -160,7 +186,22 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
         {
             side = !side;
             diagram.SetSideView(side);
-            label.text = side ? "Seitenansicht · zur Frontansicht wechseln" : "Frontansicht · zur Seitenansicht wechseln";
+            label.text = side ? "Zur Frontansicht wechseln" : "Zur Seitenansicht wechseln";
+        });
+        var toggle = CreateRect("Toggle avatar joints", panel);
+        toggle.anchorMin = toggle.anchorMax = toggle.pivot = Vector2.zero;
+        toggle.anchoredPosition = new Vector2(300,8);
+        toggle.sizeDelta = new Vector2(248,36);
+        var fill = toggle.gameObject.AddComponent<Image>();
+        fill.color = background.color;
+        var toggleButton = toggle.gameObject.AddComponent<Button>();
+        toggleButton.targetGraphic = fill;
+        var caption = CreateText("Overlay", toggle, "Gelenke auf EVA zeigen", 18, Vector2.zero, toggle.sizeDelta, Color.white);
+        caption.alignment = TextAnchor.MiddleCenter;
+        toggleButton.onClick.AddListener(() =>
+        {
+            overlay.gameObject.SetActive(!overlay.gameObject.activeSelf);
+            caption.text = overlay.gameObject.activeSelf ? "Gelenke ausblenden" : "Gelenke auf EVA zeigen";
         });
     }
 

@@ -826,6 +826,37 @@ MonoBehaviour:
   turnStartAngle: 45
   turnStopAngle: 12
   turnBlendSeconds: 0.18
+--- !u!114 &1819234072
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1086430062}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1e19676794cc4fbda8e9d2bdfc38de39, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::EVAHandMirroring
+--- !u!114 &1819234071
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1086430062}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 21a5a3fa08f10f24a9a10223d8b57cff, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::EVALowerBodyMirroring
+  receiver: {fileID: 0}
+  animationController: {fileID: 0}
+  mirrorHorizontal: 1
+  strength: 0.7
+  minimumConfidence: 0.5
+  fadeSeconds: 0.3
+  smoothingSeconds: 0.1
 --- !u!114 &1086430069
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -838,6 +869,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 719f273f4ff241ea9ad3481f5e1f172b, type: 3}
   m_Name:
   m_EditorClassIdentifier: Assembly-CSharp::EVAUpperBodyMirroring
+  lowerBody: {fileID: 1819234071}
   receiver: {fileID: 0}
   animationController: {fileID: 0}
   mirrorHorizontal: 1
@@ -863,7 +895,6 @@ MonoBehaviour:
   serviceUrl: ws://127.0.0.1:8766
   cameraIndex: 0
   reconnectSeconds: 2
-  frameTimeoutSeconds: 0.5
 --- !u!1001 &1160973446
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1608,7 +1639,13 @@ PrefabInstance:
       addedObject: {fileID: 1086430070}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 5d086e0002e984146b3cb6a156b413de, type: 3}
       insertIndex: -1
+      addedObject: {fileID: 1819234071}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 5d086e0002e984146b3cb6a156b413de, type: 3}
+      insertIndex: -1
       addedObject: {fileID: 1086430069}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 5d086e0002e984146b3cb6a156b413de, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1819234072}
     - targetCorrespondingSourceObject: {fileID: 3397826966216260623, guid: 5d086e0002e984146b3cb6a156b413de, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1752107172}

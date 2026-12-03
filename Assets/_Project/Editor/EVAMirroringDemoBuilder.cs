@@ -45,6 +45,7 @@ public static class EVAMirroringDemoBuilder
         var gaze = avatar.GetComponent<EVAGazeController>();
         if (gaze) gaze.enabled = false;
         var body = avatar.AddComponent<EVAUpperBodyMirroring>();
+        avatar.AddComponent<EVAHandMirroring>();
         body.SetSmoothingSeconds(.1f);
         new GameObject("Mirroring Demo UI").AddComponent<EVAMirroringDemoUI>();
 
@@ -69,6 +70,10 @@ public static class EVAMirroringDemoBuilder
         var ui = Object.FindFirstObjectByType<EVAMirroringDemoUI>(FindObjectsInactive.Include);
         if (receiver == null || body == null || ui == null)
             throw new System.InvalidOperationException("Mirroring receiver, upper body or UI missing");
+        if (body.GetComponents<EVALowerBodyMirroring>().Length != 1
+            || body.GetComponents<EVAHandMirroring>().Length != 1
+            || body.GetComponents<EVAUpperBodyMirroring>().Length != 1)
+            throw new System.InvalidOperationException("Expected one lower-body, upper-body and hand driver on the avatar");
         var gaze = body.GetComponent<EVAGazeController>();
         if (gaze && gaze.enabled) throw new System.InvalidOperationException("Demo gaze controller enabled");
         foreach (float value in new[] { 0f, 0.5f, 1f })

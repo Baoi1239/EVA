@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
 using NativeWebSocket;
@@ -11,6 +12,17 @@ public sealed class EVAPoseLandmark
 }
 
 [Serializable]
+public sealed class EVAPoseRegions
+{
+    public bool torso;
+    public bool head;
+    public bool leftArm;
+    public bool rightArm;
+    public bool leftLeg;
+    public bool rightLeg;
+}
+
+[Serializable]
 public sealed class EVAPoseFrame
 {
     public string type;
@@ -18,7 +30,20 @@ public sealed class EVAPoseFrame
     public string coordinateSpace;
     public long sequence;
     public long sourceTimestampMs;
+    public long captureTimestampMs;
+    public long poseDoneTimestampMs;
+    public long sendTimestampMs;
     public bool valid;
+    public EVAPoseRegions regions;
+    internal EVAMirroringRegionMask EffectiveRegions { get; set; } = EVAMirroringRegionMask.AllTrue;
+    public EVAPoseLandmark[] landmarks;
+    public EVAPoseHand[] hands;
+}
+
+[Serializable]
+public sealed class EVAPoseHand
+{
+    public string side;
     public EVAPoseLandmark[] landmarks;
 }
 
@@ -37,26 +62,27 @@ public sealed class EVAPoseReceiver : MonoBehaviour
     [SerializeField] private string serviceUrl = "ws://127.0.0.1:8766";
     [SerializeField, Range(0, 10)] private int cameraIndex;
     [SerializeField, Min(0.1f)] private float reconnectSeconds = 2f;
-    [SerializeField, Min(0.05f)] private float frameTimeoutSeconds = 0.5f;
 
     private WebSocket socket;
     private bool connecting;
     private float nextConnectAt;
-    private float receivedAt;
     private long lastSequence = -1;
-    private EVAPoseFrame latestFrame;
+    private readonly EVAPoseContinuity continuity = new EVAPoseContinuity();
 
     private string lastStatus = "Disconnected";
 
     public string LastStatus
     {
-        get => latestFrame != null && !HasFreshPose ? "Keine neuen Pose-Daten" : lastStatus;
+        get => lastStatus == "Tracking" && !HasFreshPose ? "Keine neuen Pose-Daten" : lastStatus;
         private set => lastStatus = value;
     }
+
     public bool IsConnected => socket != null && socket.State == WebSocketState.Open;
-    public EVAPoseFrame LatestFrame => latestFrame;
-    public bool HasFreshPose => IsConnected && latestFrame != null && latestFrame.valid
-        && Time.realtimeSinceStartup - receivedAt <= frameTimeoutSeconds;
+    public EVAPoseFrame LatestFrame => continuity.Accepted;
+    public EVAMirroringSnapshot LatestSnapshot { get; private set; }
+    public float LastPipelineLatencyMs => LatestSnapshot?.PipelineLatencyMs ?? 0f;
+    public bool HasFreshPose => continuity.Fresh(Time.realtimeSinceStartup);
+    internal int TrackingGeneration => continuity.Generation;
 
     private void OnEnable()
     {
@@ -83,7 +109,7 @@ public sealed class EVAPoseReceiver : MonoBehaviour
         {
             if (socket != candidate || !isActiveAndEnabled) return;
             lastSequence = -1;
-            latestFrame = null;
+            continuity.Miss();
             LastStatus = "Connected; starting camera";
             _ = SendStartAsync(candidate);
         };
@@ -98,7 +124,7 @@ public sealed class EVAPoseReceiver : MonoBehaviour
         candidate.OnClose += code =>
         {
             if (socket != candidate) return;
-            latestFrame = null;
+            continuity.Miss();
             LastStatus = "Disconnected: " + code;
             nextConnectAt = Time.realtimeSinceStartup + reconnectSeconds;
         };
@@ -133,29 +159,82 @@ public sealed class EVAPoseReceiver : MonoBehaviour
         try { frame = JsonUtility.FromJson<EVAPoseFrame>(json); }
         catch (Exception error) { LastStatus = "Invalid pose JSON: " + error.Message; return; }
         if (frame == null) return;
+
         if (frame.type == "status" || frame.type == "error")
         {
             var serviceMessage = JsonUtility.FromJson<ServiceMessage>(json);
             LastStatus = !string.IsNullOrEmpty(serviceMessage?.message)
                 ? serviceMessage.message : serviceMessage?.state ?? frame.type;
-            if (frame.type == "error" || serviceMessage?.state == "idle")
-                latestFrame = null;
+            if (serviceMessage?.state == "idle")
+            {
+                continuity.Clear();
+                LatestSnapshot = null;
+            }
+            else if (frame.type == "error")
+            {
+                continuity.Miss();
+            }
             return;
         }
+
         if (frame.type != "pose" || frame.schemaVersion != 1
             || frame.coordinateSpace != "mediapipe_world_m" || frame.sequence <= lastSequence)
             return;
+
         lastSequence = frame.sequence;
         if (!frame.valid || frame.landmarks == null || frame.landmarks.Length != 33
             || !AreFinite(frame.landmarks))
         {
-            latestFrame = null;
-            LastStatus = "Tracking unavailable";
+            continuity.Miss();
+            LastStatus = "Keine zuverlässige Pose";
             return;
         }
-        latestFrame = frame;
-        receivedAt = Time.realtimeSinceStartup;
-        LastStatus = "Tracking";
+
+        if (frame.regions != null && !frame.regions.torso && !frame.regions.head
+            && !frame.regions.leftArm && !frame.regions.rightArm && !frame.regions.leftLeg && !frame.regions.rightLeg
+            && !System.Text.RegularExpressions.Regex.IsMatch(json, "\"regions\"\\s*:\\s*\\{\\s*\""))
+            frame.regions = null;
+        frame.hands = SanitizeHands(frame.hands);
+
+        float now = Time.realtimeSinceStartup;
+        if (continuity.Offer(frame, now))
+        {
+            long captureMs = frame.captureTimestampMs > 0 ? frame.captureTimestampMs : frame.sourceTimestampMs;
+            long sendMs = frame.sendTimestampMs > 0 ? frame.sendTimestampMs : frame.poseDoneTimestampMs;
+            float latencyMs = captureMs > 0 && sendMs >= captureMs ? (sendMs - captureMs) : 0f;
+            LatestSnapshot = new EVAMirroringSnapshot(
+                frame,
+                frame.EffectiveRegions,
+                continuity.Generation,
+                now,
+                latencyMs);
+            LastStatus = "Tracking";
+        }
+        else
+        {
+            LastStatus = "Pose wird bestätigt";
+        }
+    }
+
+    private static EVAPoseHand[] SanitizeHands(EVAPoseHand[] rawHands)
+    {
+        if (rawHands == null || rawHands.Length == 0) return null;
+        List<EVAPoseHand> validHands = null;
+        bool left = false, right = false;
+        foreach (var hand in rawHands)
+        {
+            if (hand == null || hand.landmarks == null || hand.landmarks.Length != 21
+                || !AreFinite(hand.landmarks)
+                || (hand.side != "left" && hand.side != "right")
+                || (hand.side == "left" ? left : right))
+            {
+                continue;
+            }
+            if (hand.side == "left") left = true; else right = true;
+            validHands ??= new List<EVAPoseHand>(2);
+            validHands.Add(hand);
+        }
+        return validHands?.ToArray();
     }
 
     private static bool AreFinite(EVAPoseLandmark[] landmarks)
@@ -173,7 +252,8 @@ public sealed class EVAPoseReceiver : MonoBehaviour
 
     private void OnDisable()
     {
-        latestFrame = null;
+        continuity.Clear();
+        LatestSnapshot = null;
         var oldSocket = socket;
         socket = null;
         oldSocket?.CancelConnection();

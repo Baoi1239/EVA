@@ -24,19 +24,31 @@ public sealed class EVAPoseDiagram : MaskableGraphic
     private readonly Vector2[] positions = new Vector2[33];
     private readonly bool[] visible = new bool[33];
     private readonly Transform[] bones = new Transform[BoneNames.Length];
+    private readonly Transform[,,] fingerBones = new Transform[2, 5, 3];
     private EVAPoseReceiver receiver;
     private EVAAnimationController animations;
     private Animator rig;
     private bool side;
+    private Camera sceneCamera;
+    private bool overlay;
 
     public void Configure(EVAPoseReceiver source, EVAAnimationController avatar)
     {
         receiver = source;
         animations = avatar;
+        overlay = false;
+        sceneCamera = null;
         raycastTarget = false;
     }
 
     public void SetSideView(bool value) { side = value; SetVerticesDirty(); }
+
+    public void ConfigureOverlay(EVAAnimationController avatar, Camera camera)
+    {
+        Configure(null, avatar);
+        overlay = true;
+        sceneCamera = camera;
+    }
 
     private void LateUpdate() => SetVerticesDirty();
 
@@ -56,6 +68,7 @@ public sealed class EVAPoseDiagram : MaskableGraphic
                 positions[i] = origin + scale * new Vector2(side ? -p.z : -p.x, -p.y);
             }
             Draw(mesh, PoseEdges, points.Length, new Color32(84,221,247,255));
+            DrawInputHands(mesh, receiver.LatestFrame.hands, points, origin, scale);
         }
 
         Animator current = animations ? animations.CurrentAnimator : null;
@@ -63,6 +76,7 @@ public sealed class EVAPoseDiagram : MaskableGraphic
         {
             rig = current;
             System.Array.Clear(bones, 0, bones.Length);
+            System.Array.Clear(fingerBones, 0, fingerBones.Length);
             Transform skeleton = rig ? rig.transform.Find("Bip01") : null;
             if (skeleton)
                 foreach (var bone in skeleton.GetComponentsInChildren<Transform>(true))
@@ -70,6 +84,15 @@ public sealed class EVAPoseDiagram : MaskableGraphic
                     if (!bone.name.StartsWith("Bip01 ", System.StringComparison.Ordinal)) continue;
                     int index = System.Array.IndexOf(BoneNames, bone.name.Substring(6));
                     if (index >= 0) bones[index] = bone;
+                    for (int sideIndex = 0; sideIndex < 2; sideIndex++)
+                        for (int finger = 0; finger < 5; finger++)
+                            for (int segment = 0; segment < 3; segment++)
+                            {
+                                string suffix = segment == 0 ? "" : segment.ToString();
+                                if (bone.name == "Bip01 " + (sideIndex == 0 ? "L" : "R")
+                                    + " Finger" + finger + suffix)
+                                    fingerBones[sideIndex, finger, segment] = bone;
+                            }
                 }
         }
         if (!rig || !bones[0]) return;
@@ -78,11 +101,86 @@ public sealed class EVAPoseDiagram : MaskableGraphic
         {
             visible[i] = bones[i] != null;
             if (!visible[i]) continue;
-            Vector3 local = rig.transform.InverseTransformDirection(bones[i].position - bones[0].position);
-            positions[i] = origin + scale * new Vector2(side ? local.z : -local.x, local.y);
+            visible[i] = ProjectBone(bones[i], origin, scale, out positions[i]);
         }
         Draw(mesh, RigEdges, bones.Length, new Color32(255,186,89,255));
+        DrawRigFingers(mesh, origin, scale);
     }
+
+    private bool ProjectBone(Transform bone, Vector2 origin, float scale, out Vector2 position)
+    {
+        position = default;
+        if (overlay)
+        {
+            if (!sceneCamera) return false;
+            Vector3 screen = sceneCamera.WorldToScreenPoint(bone.position);
+            return screen.z >= sceneCamera.nearClipPlane && RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                rectTransform, screen, null, out position);
+        }
+        Vector3 local = rig.transform.InverseTransformDirection(bone.position - bones[0].position);
+        position = origin + scale * new Vector2(side ? local.z : -local.x, local.y);
+        return true;
+    }
+
+    private void DrawInputHands(VertexHelper mesh, EVAPoseHand[] hands, EVAPoseLandmark[] pose,
+        Vector2 origin, float scale)
+    {
+        if (hands == null) return;
+        Color32 tint = new Color32(84,221,247,255);
+        foreach (var hand in hands)
+        {
+            if (hand?.landmarks == null || hand.landmarks.Length != 21) continue;
+            int wrist = hand.side == "left" ? 15 : 16;
+            if (!visible[wrist]) continue;
+            var source = hand.landmarks;
+            Vector3 anchor = new Vector3(pose[wrist].x, pose[wrist].y, pose[wrist].z);
+            Vector3 sourceWrist = new Vector3(source[0].x, source[0].y, source[0].z);
+            Vector2[] projected = new Vector2[21];
+            for (int i = 0; i < 21; i++)
+            {
+                Vector3 point = anchor + new Vector3(source[i].x, source[i].y, source[i].z) - sourceWrist;
+                projected[i] = origin + scale * new Vector2(side ? -point.z : -point.x, -point.y);
+            }
+            for (int f = 0; f < 5; f++)
+            {
+                int start = f == 0 ? 1 : 5 + (f - 1) * 4;
+                Line(mesh, projected[0], projected[start], tint);
+                for (int j = 0; j < 3; j++) Line(mesh, projected[start+j], projected[start+j+1], tint);
+            }
+            for (int i = 0; i < 21; i++) Dot(mesh, projected[i]);
+        }
+    }
+
+    private void DrawRigFingers(VertexHelper mesh, Vector2 origin, float scale)
+    {
+        Color32 tint = new Color32(255,186,89,255);
+        for (int sideIndex = 0; sideIndex < 2; sideIndex++)
+        {
+            Transform palm = bones[sideIndex == 0 ? 9 : 13];
+            if (!palm || !ProjectBone(palm, origin, scale, out var wrist)) continue;
+            for (int f = 0; f < 5; f++)
+            {
+                Vector2 from = wrist;
+                for (int j = 0; j < 3; j++)
+                {
+                    Transform bone = fingerBones[sideIndex,f,j];
+                    if (!bone || !ProjectBone(bone, origin, scale, out var to)) break;
+                    Line(mesh, from, to, tint);
+                    Dot(mesh, to);
+                    from = to;
+                }
+            }
+        }
+    }
+
+    private static void Line(VertexHelper mesh, Vector2 start, Vector2 end, Color32 tint)
+    {
+        Vector2 normal = Vector2.Perpendicular(end - start).normalized * 1.25f;
+        Quad(mesh,start-normal,start+normal,end+normal,end-normal,tint);
+    }
+
+    private static void Dot(VertexHelper mesh, Vector2 p) =>
+        Quad(mesh,p+Vector2.left*3,p+Vector2.up*3,p+Vector2.right*3,p+Vector2.down*3,Color.white);
 
     private void Draw(VertexHelper mesh, int[] edges, int count, Color32 tint)
     {
