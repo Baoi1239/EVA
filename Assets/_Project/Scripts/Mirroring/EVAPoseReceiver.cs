@@ -25,6 +25,7 @@ public sealed class EVAPoseRegions
 [Serializable]
 public sealed class EVAPoseFrame
 {
+    public string selectionId;
     public string type;
     public int schemaVersion;
     public string coordinateSpace;
@@ -152,6 +153,8 @@ public sealed class EVAPoseReceiver : MonoBehaviour
         }
     }
 
+    private string selectionId;
+
     private void Receive(byte[] bytes)
     {
         string json = Encoding.UTF8.GetString(bytes);
@@ -182,6 +185,16 @@ public sealed class EVAPoseReceiver : MonoBehaviour
             return;
 
         lastSequence = frame.sequence;
+        if (!string.IsNullOrEmpty(frame.selectionId) && frame.selectionId != selectionId)
+        {
+            if (selectionId != null || LatestSnapshot != null)
+            {
+                continuity.Clear();
+                LatestSnapshot = null;
+            }
+            selectionId = frame.selectionId;
+        }
+
         if (!frame.valid || frame.landmarks == null || frame.landmarks.Length != 33
             || !AreFinite(frame.landmarks))
         {

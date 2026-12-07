@@ -11,8 +11,8 @@ Die Szene `Assets/_Project/Scenes/MirroringDemo.unity` spiegelt Kopf, Rumpf, Arm
    .\.venv\Scripts\python.exe .\pose_server.py
    ```
 
-3. Öffne in Unity 6000.3.12f1 die Szene `Assets/_Project/Scenes/MirroringDemo.unity` und wechsle zum **Game**-Fenster. Stelle dich frontal vor die Kamera. Für die Ganzkörperdemo müssen Kopf, beide Handgelenke und beide Füße einschließlich der Fußspitzen im Bild liegen. Schaue geradeaus und lasse die Arme locker hängen. Drücke **Play** und halte die Haltung kurz, bis unter dem Regler **EVA · Arm L · Arm R · Rumpf · Kopf** steht. Gestreckte oder leicht gebeugte Ellbogen sind möglich. Die Kalibrierung braucht eine zusammenhängende Sekunde mit erkannten Armen, Rumpf und Kopf. Bei einer Lücke beginnt die Aufnahme erneut.
-4. Hebe die Arme einzeln und dann gemeinsam. Drehe oder neige den Oberkörper. Halte dann die Schultern ruhig und drehe den Kopf, nicke oder neige ihn zur Seite. Die Liste unter dem Regler zeigt die aktuell erkannten Regionen auf **EVAs** Seite.
+3. Öffne in Unity 6000.3.12f1 die Szene `Assets/_Project/Scenes/MirroringDemo.unity`, wechsle zum **Game**-Fenster und drücke **Play**. Stelle dich frontal vor die Kamera. Für die Ganzkörperdemo müssen Kopf, beide Handgelenke und beide Füße einschließlich der Fußspitzen im Bild liegen.
+4. Halte eine Hand eine Sekunde über der eigenen Schulter und senke sie anschließend. Bleibe für die Kalibrierung kurz aufrecht mit lockeren Armen stehen, bis unter dem Regler **EVA · Arm L · Arm R · Rumpf · Kopf** steht. Hebe dann die Arme einzeln und gemeinsam. Die Liste unter dem Regler zeigt die aktuell erkannten Regionen auf **EVAs** Seite.
 5. Vergleiche dieselbe Bewegung bei **0 %** (Grundanimation), **50 %** (halbe Stärke) und **100 %** (volle berechnete Drehung). Der Regler gilt für alle Körperregionen. Jeder Start beginnt bei **70 %**.
 6. Verdecke ein Handgelenk bei sichtbaren Schultern und sichtbarem Gesicht. Der zugehörige Arm blendet zur Grundanimation, die übrigen sichtbaren Regionen folgen weiter. Bei erneut sichtbarem Handgelenk setzt die Bewegung weich ein. Für eine neue Referenzhaltung drücke **Neu kalibrieren**.
 
@@ -23,6 +23,12 @@ Für die Hände öffne und schließe beide Hände, strecke einzelne Finger aus u
 Der zweite Regler **Glättung** lässt sich zwischen 0 und 250 ms einstellen. Er startet bei 100 ms. Kleine Werte reagieren schneller, große Werte dämpfen unruhige Kamerapunkte stärker. Die Angabe beschreibt die Zeitkonstante des Filters. Zum Vergleichen dieselbe Bewegung bei gleicher Spiegelungsstärke wiederholen.
 
 Beim Beenden von Play gibt der Dienst die Kamera frei. Mit **Strg+C** beendest du den Python-Dienst.
+
+### Zielperson und Entwicklungsvorschau
+
+Bei mehreren erkannten Personen bleibt EVA nach dem Handzeichen bei der ausgewählten Person. Ist die Zuordnung unklar, pausiert die Nachahmung. Nach mehr als einer Sekunde ohne sichere Zuordnung muss eine Person erneut die Hand heben.
+
+Für die Vorschau starte den Dienst mit `--preview` und öffne nach **Play** in Unity [die lokale Posevorschau](http://127.0.0.1:8766/preview). Das Bild zeigt die erkannten Skelette und markiert die Zielperson grün. **Standbild speichern** lädt den gerade angezeigten Frame als PNG herunter. Du kannst die Vorschau während des Mirrorings schließen und wieder öffnen. EVA verwendet für Aufnahme und Vorschau dieselbe Webcam. Personal Space verwendet weiterhin die Nutzerposition in seiner Unity-Szene.
 
 ## Landmarks, Skelett und Tiefe ansehen
 

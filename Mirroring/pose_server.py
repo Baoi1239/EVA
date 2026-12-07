@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import threading
 import time
+from uuid import uuid4
 
 import cv2
 import mediapipe as mp
@@ -19,6 +20,8 @@ from mediapipe.tasks.python import vision
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 from pose_quality import PoseQuality
+from person_tracker import PersonTracker, visible
+from pose_preview import preview_routes, render_frame
 
 
 @dataclass
@@ -52,16 +55,19 @@ class HandMatcher:
     def __init__(self):
         self.history = {}
 
-    def match(self, pose, result, timestamp, screened_world=None):
+    def match(self, pose, result, timestamp, screened_world=None, other_poses=()):
         self.history = {s: old for s, old in self.history.items() if 0 <= timestamp - old[0] <= 350}
         if not pose or not result:
             return []
-        count = min(2, len(result.hand_landmarks), len(result.hand_world_landmarks))
+        count = min(len(result.hand_landmarks), len(result.hand_world_landmarks))
         observations = [obs for i in range(count) if (obs := HandObservation.read(result, i))]
         if not observations:
             return []
         costs, anchored, corroborated = {}, {}, set()
         for i, obs in enumerate(observations):
+            foreign = min((math.dist(obs.wrist, (body[j].x, body[j].y))
+                           for body in other_poses for j in (15, 16)
+                           if len(body) == 33 and visible(body[j])), default=math.inf)
             distances = {}
             for side, index in (('left', 15), ('right', 16)):
                 if screened_world and min(screened_world[index]["visibility"], screened_world[index]["presence"]) < .5:
@@ -73,6 +79,8 @@ class HandMatcher:
                 if screened_world and side not in distances:
                     continue
                 distance = distances.get(side, math.inf)
+                if foreign < .18 and foreign <= distance + .035:
+                    continue
                 previous = self.history.get(side)
                 clear = distance < .10 and distances.get(other, math.inf) - distance > .07
                 if other not in distances and previous and obs.label and previous[1].label:
@@ -142,13 +150,13 @@ class LatestFrameGrabber:
                 ok, frame = False, None
             if not ok:
                 with self.lock:
-                    self.latest = (-1, None)
+                    self.latest = (-1, None, None)
                 self.ready.set()
                 break
             ts = max(last_ts + 1, time.monotonic_ns() // 1_000_000)
             last_ts = ts
             with self.lock:
-                self.latest = (ts, frame)
+                self.latest = (ts, frame, time.time())
             self.ready.set()
 
     def pop_latest(self, timeout=0.5):
@@ -201,7 +209,7 @@ class BaseWorker:
         with self.lock:
             return self.snapshot
 
-    def publish_pose(self, landmarks, capture_ts, hands=None, regions=None, done_ts=None):
+    def publish_pose(self, landmarks, capture_ts, hands=None, regions=None, done_ts=None, selection_id=None):
         valid = len(landmarks) == 33 and all(
             isinstance(value, (int, float)) and math.isfinite(value)
             for point in landmarks for value in point.values())
@@ -209,6 +217,7 @@ class BaseWorker:
         self.publish(
             type="pose",
             schemaVersion=1,
+            selectionId=selection_id,
             coordinateSpace="mediapipe_world_m",
             sourceTimestampMs=capture_ts,
             captureTimestampMs=capture_ts,
@@ -231,11 +240,16 @@ class BaseWorker:
 
 class CaptureWorker(BaseWorker):
     """Owns camera/model; publishes a single immutable latest snapshot."""
-    def __init__(self, index, model, hand_model=None, on_publish=None, record_path=None):
+    def __init__(self, index, model, hand_model=None, on_publish=None, record_path=None,
+                 preview=False, open_source=None):
         super().__init__(on_publish=on_publish, record_path=record_path)
         self.index, self.model, self.hand_model = index, model, hand_model
         self.hand_matcher = HandMatcher()
         self.pose_quality = PoseQuality()
+        self.tracker = PersonTracker()
+        self.preview = preview
+        self.preview_frame = None
+        self.open_source = open_source or self._open_camera
 
     @staticmethod
     def _open_camera(index):
@@ -254,7 +268,7 @@ class CaptureWorker(BaseWorker):
                 base_options=mp_python.BaseOptions(
                     model_asset_path=str(self.model),
                     delegate=mp_python.BaseOptions.Delegate.CPU),
-                running_mode=vision.RunningMode.VIDEO, num_poses=1,
+                running_mode=vision.RunningMode.VIDEO, num_poses=4,
                 output_segmentation_masks=False)
             detector = vision.PoseLandmarker.create_from_options(options)
             if self.hand_model is not None:
@@ -263,14 +277,14 @@ class CaptureWorker(BaseWorker):
                         base_options=mp_python.BaseOptions(
                             model_asset_path=str(self.hand_model),
                             delegate=mp_python.BaseOptions.Delegate.CPU),
-                        running_mode=vision.RunningMode.VIDEO, num_hands=2)
+                        running_mode=vision.RunningMode.VIDEO, num_hands=8)
                     hand_detector = vision.HandLandmarker.create_from_options(hand_options)
                 except Exception as error:
                     print(f"Handtracking nicht verfuegbar: {error}", flush=True)
             if self.stop_event.is_set():
                 return
 
-            cap = self._open_camera(self.index)
+            cap = self.open_source(self.index)
             if not cap.isOpened():
                 raise RuntimeError(f"Kamera {self.index} nicht verfuegbar")
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -283,11 +297,14 @@ class CaptureWorker(BaseWorker):
             self.publish(type="status", state="capturing", message="Kamera aktiv")
 
             last_mp_ts = 0
+            last_preview_ts = -100
+            filter_target = None
+            selection_id = None
             while not self.stop_event.is_set():
                 item = grabber.pop_latest(timeout=0.25)
                 if item is None:
                     continue
-                capture_ts, frame = item
+                capture_ts, frame, captured_at = item
                 if capture_ts < 0 or frame is None:
                     raise RuntimeError("Kamera liefert kein Bild")
 
@@ -296,8 +313,17 @@ class CaptureWorker(BaseWorker):
                 image = mp.Image(image_format=mp.ImageFormat.SRGB,
                                  data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 result = detector.detect_for_video(image, mp_ts)
+                projected = result.pose_landmarks
+                selected, matched, progress = self.tracker.update(
+                    projected, capture_ts, frame.shape[1] / frame.shape[0])
+                if self.tracker.target != filter_target:
+                    self.pose_quality = PoseQuality()
+                    self.hand_matcher = HandMatcher()
+                    filter_target = self.tracker.target
+                    selection_id = uuid4().hex if filter_target is not None else None
                 try:
-                    hand_result = hand_detector.detect_for_video(image, mp_ts) if hand_detector else None
+                    hand_result = (hand_detector.detect_for_video(image, mp_ts)
+                                   if hand_detector and selected is not None else None)
                 except Exception as error:
                     print(f"Handtracking beendet: {error}", flush=True)
                     hand_detector.close()
@@ -307,18 +333,26 @@ class CaptureWorker(BaseWorker):
                 points = result.pose_world_landmarks
                 landmarks = [dict(x=p.x, y=p.y, z=p.z,
                                   visibility=p.visibility, presence=p.presence)
-                             for p in points[0]] if points else []
-                projected = result.pose_landmarks
+                             for p in points[selected]] if selected is not None and selected < len(points) else []
+                selected_pose = projected[selected] if selected is not None else []
                 landmarks, regions = self.pose_quality.screen_with_regions(
-                    landmarks, projected[0] if projected else [], capture_ts)
+                    landmarks, selected_pose if landmarks else [], capture_ts)
                 hands = self.hand_matcher.match(
-                    projected if landmarks else [], hand_result, capture_ts,
-                    screened_world=landmarks if landmarks else None)
+                    [selected_pose] if landmarks else [], hand_result, capture_ts,
+                    screened_world=landmarks if landmarks else None,
+                    other_poses=[pose for i, pose in enumerate(projected) if i != selected])
                 done_ts = time.monotonic_ns() // 1_000_000
-                self.publish_pose(landmarks, capture_ts, hands, regions=regions, done_ts=done_ts)
+                self.publish_pose(landmarks, capture_ts, hands, regions=regions,
+                                  done_ts=done_ts, selection_id=selection_id)
+                if self.preview and capture_ts - last_preview_ts >= 100:
+                    self.preview_frame = render_frame(
+                        frame, projected, vision.PoseLandmarksConnections.POSE_LANDMARKS,
+                        selected, matched, progress, self.tracker.target, captured_at)
+                    last_preview_ts = capture_ts
         except Exception as error:
             self.publish(type="error", message=str(error), valid=False)
         finally:
+            self.preview_frame = None
             try:
                 if grabber is not None:
                     grabber.stop()
@@ -627,6 +661,7 @@ class PoseService:
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--preview", action="store_true", help="Lokale Posevorschau aktivieren.")
     parser.add_argument("--model", type=Path, default=Path(__file__).parent / "models/pose_landmarker_lite.task")
     parser.add_argument("--hand-model", type=Path, default=Path(__file__).parent / "models/hand_landmarker.task")
     parser.add_argument("--playback", action="store_true",
@@ -637,6 +672,8 @@ async def main():
                         help="Aufgezeichnete .jsonl-Datei wiedergeben; keine Webcam verwenden.")
     args = parser.parse_args()
 
+    if args.preview and (args.replay or args.playback):
+        parser.error("--preview benoetigt eine Webcam-Aufnahme")
     if args.replay and (args.record or args.playback):
         parser.error("--replay ist mit --playback und --record nicht kombinierbar")
     if args.replay is not None:
@@ -657,11 +694,14 @@ async def main():
             print("Hand-Modell fehlt; nur Oberkoerper aktiv. setup_mirroring.ps1 ausfuehren.", flush=True)
         service = PoseService(
             lambda index, notify: CaptureWorker(
-                index, model, hand_model, on_publish=notify, record_path=args.record))
+                index, model, hand_model, on_publish=notify, record_path=args.record, preview=args.preview))
         source = f"Webcam ({model.name})"
 
     print(f"Pose-Dienst: ws://127.0.0.1:{args.port}; {source} wartet auf Start", flush=True)
-    async with serve(service.handler, "127.0.0.1", args.port, max_size=2048, max_queue=4):
+    if args.preview:
+        print(f"Posevorschau: http://127.0.0.1:{args.port}/preview", flush=True)
+    async with serve(service.handler, "127.0.0.1", args.port, max_size=2048, max_queue=4,
+                     process_request=preview_routes(service) if args.preview else None):
         await asyncio.Future()
 
 

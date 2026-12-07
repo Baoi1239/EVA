@@ -1,0 +1,112 @@
+"""Associate image poses and select one person by a sustained hand raise."""
+from dataclasses import dataclass, field
+from itertools import product
+from math import dist, isfinite
+
+
+def visible(point):
+    return (min(point.visibility or 0, point.presence or 0) >= .5
+            and all(isfinite(v) and 0 <= v <= 1 for v in (point.x, point.y)))
+
+
+def torso(pose, aspect):
+    if len(pose) != 33 or not all(visible(pose[i]) for i in (11, 12, 23, 24)):
+        return None
+    shoulder, hip = [
+        ((pose[a].x + pose[b].x) * aspect / 2, (pose[a].y + pose[b].y) / 2)
+        for a, b in ((11, 12), (23, 24))
+    ]
+    size = dist(shoulder, hip)
+    if size >= .02:
+        return tuple((a + b) / 2 for a, b in zip(shoulder, hip)), size
+    return None
+
+
+@dataclass
+class Track:
+    center: tuple
+    size: float
+    seen: int
+    velocity: tuple = (0., 0.)
+    raised: dict = field(default_factory=dict)
+
+
+class PersonTracker:
+    hold_ms = 1000
+    lost_ms = 1000
+
+    def __init__(self):
+        self.tracks = {}
+        self.target = None
+        self.next_id = 1
+
+    def update(self, poses, now, aspect=1.):
+        tracks = self.tracks
+        if self.target is not None and now - tracks[self.target].seen > self.lost_ms:
+            self.target = None
+            for track in tracks.values():
+                track.raised.clear()
+        for key in list(tracks):
+            if now - tracks[key].seen > self.lost_ms:
+                del tracks[key]
+        candidates = {i: body for i, pose in enumerate(poses) if (body := torso(pose, aspect))}
+        ids = list(tracks)
+        costs = []
+        for key in ids:
+            track = tracks[key]
+            elapsed = min(now - track.seen, 250)
+            predicted = tuple(p + v * elapsed for p, v in zip(track.center, track.velocity))
+            row = {None: 1.25}
+            for i, (center, size) in candidates.items():
+                distance = dist(predicted, center) / track.size
+                if distance <= 1 and 2 / 3 <= size / track.size <= 1.5:
+                    row[i] = distance
+            costs.append(row)
+        # A camera result contains at most four poses. Keep the track pool bounded too.
+        ranked = []
+        for assignment in product(*costs):
+            used = [i for i in assignment if i is not None]
+            if len(used) == len(set(used)):
+                ranked.append((sum(row[i] for row, i in zip(costs, assignment)), assignment))
+        best, assignment = min(ranked, key=lambda row: row[0])
+        plausible = [option for score, option in ranked if score - best < .25]
+        matched = {}
+        reserved = set()
+        for slot, (key, index) in enumerate(zip(ids, assignment)):
+            track = tracks[key]
+            alternatives = {option[slot] for option in plausible}
+            reserved.update(alternatives - {None})
+            if index is None or len(alternatives) != 1:
+                track.raised.clear()
+                continue
+            center, size = candidates[index]
+            dt = now - track.seen
+            if dt > 250:
+                track.raised.clear()
+            track.velocity = tuple((b - a) / max(dt, 1) for a, b in zip(track.center, center))
+            track.center, track.size, track.seen = center, size, now
+            matched[index] = key
+        for index in candidates.keys() - reserved:
+            if len(tracks) >= 4:
+                break
+            center, size = candidates[index]
+            matched[index] = self.next_id
+            tracks[self.next_id] = Track(center, size, now)
+            self.next_id += 1
+
+        progress = {}
+        if self.target is None:
+            for index, key in matched.items():
+                pose = poses[index]
+                raised = tracks[key].raised
+                for shoulder, wrist in ((11, 15), (12, 16)):
+                    if visible(pose[wrist]) and pose[wrist].y < pose[shoulder].y:
+                        raised.setdefault(wrist, now)
+                    else:
+                        raised.pop(wrist, None)
+                progress[index] = min(1., max((now - start for start in raised.values()), default=0) / self.hold_ms)
+            ready = [matched[i] for i, value in progress.items() if value == 1.]
+            if len(ready) == 1:
+                self.target = ready[0]
+        selected = next((i for i, key in matched.items() if key == self.target), None)
+        return selected, matched, progress
