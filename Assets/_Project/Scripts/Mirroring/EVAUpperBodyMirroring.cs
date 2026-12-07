@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -48,6 +49,28 @@ public sealed class EVAUpperBodyMirroring : MonoBehaviour
 
     private sealed class Arm : Segment
     {
+        public readonly List<float> upperSamples = new List<float>();
+        public readonly List<float> lowerSamples = new List<float>();
+        public float referenceUpper, referenceLower;
+
+        public void SampleLengths(ArmPose pose, bool first)
+        {
+            if (first)
+            {
+                upperSamples.Clear();
+                lowerSamples.Clear();
+            }
+            upperSamples.Add(pose.upper.magnitude);
+            lowerSamples.Add(pose.lower.magnitude);
+        }
+
+        public void CaptureLengths()
+        {
+            upperSamples.Sort();
+            lowerSamples.Sort();
+            referenceUpper = upperSamples[upperSamples.Count / 2];
+            referenceLower = lowerSamples[lowerSamples.Count / 2];
+        }
         public Transform clavicle, upper, lower, hand;
         public Vector3 wristTarget, elbowHint, pole, wristAxis;
         public float contactWeight;
@@ -66,6 +89,7 @@ public sealed class EVAUpperBodyMirroring : MonoBehaviour
     private Quaternion[] animatedLocals;
     private bool applied;
     private EVAMirroringSnapshot previousSnapshot;
+    private string selectionId;
     private int trackingGeneration;
     private bool seedFilters;
     private long sampleStart;
@@ -157,6 +181,13 @@ public sealed class EVAUpperBodyMirroring : MonoBehaviour
         if (!rig) return;
 
         var snapshot = receiver && receiver.HasFreshPose ? receiver.LatestSnapshot : null;
+        string incomingSelection = snapshot?.Frame.selectionId;
+        if (!string.IsNullOrEmpty(incomingSelection) && incomingSelection != selectionId)
+        {
+            selectionId = incomingSelection;
+            ResetUpperCalibration();
+        }
+
         if (snapshot != null && trackingGeneration != snapshot.Generation)
         {
             trackingGeneration = snapshot.Generation;
@@ -256,12 +287,16 @@ public sealed class EVAUpperBodyMirroring : MonoBehaviour
                 return;
             }
             if (samples == 0) sampleStart = timestamp;
+            left.SampleLengths(l, samples == 0);
+            right.SampleLengths(r, samples == 0);
             float fraction = 1f / ++samples;
             torso.reference = Quaternion.Slerp(torso.reference, trunk, fraction);
             face.reference = Quaternion.Slerp(face.reference, headRelative, fraction);
             CalibrationStatus = "Eine Sekunde frontal stehen · Arme locker halten";
             if (timestamp - sampleStart < 1000) return;
 
+            left.CaptureLengths();
+            right.CaptureLengths();
             IsCalibrated = true;
             if (hands) hands.SetCameraToRigRotation(CameraToRigRotation);
             CalibrationStatus = "Kalibriert";
@@ -379,6 +414,13 @@ public sealed class EVAUpperBodyMirroring : MonoBehaviour
         float lower = Vector3.Distance(arm.lower.position, arm.hand.position);
         Vector3 elbow = pose.upper.normalized * upper;
         Vector3 rawWrist = elbow + pose.lower.normalized * lower;
+        float reach = (pose.upper + pose.lower).magnitude;
+        float a = arm.referenceUpper;
+        float b = arm.referenceLower;
+        // Transfer elbow bend from the person's calibrated reach to the avatar's lengths.
+        float cosine = Mathf.Clamp((reach * reach - a * a - b * b) / (2f * a * b), -1f, 1f);
+        float rigReach = Mathf.Sqrt(Mathf.Max(0f, upper * upper + lower * lower + 2f * upper * lower * cosine));
+        rawWrist = rawWrist.normalized * rigReach;
 
         float outer = Mathf.Max(headContactOuterMeters, headContactInnerMeters + .001f);
         float distance = pose.hasHeadContext ? pose.headToWristLocal.magnitude * (.15f / pose.headScale) : outer;

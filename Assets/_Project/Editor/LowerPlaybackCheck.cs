@@ -43,6 +43,23 @@ public static class LowerPlaybackCheck
             }
         }
         Call("Bind",rig);
+        clip.SampleAnimation(rig.gameObject, 0f);
+        Vector3 idlePelvis = pelvis.position;
+        Vector3 idleLeft = left.position;
+        Vector3 idleRight = right.position;
+        var sway = typeof(EVALowerBodyMirroring).GetMethod("ApplyIdleSway",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        foreach (float time in new[] { 1.5f, 4.5f })
+        {
+            sway.Invoke(lower, new object[] { rig.transform, time, 1f });
+            float lateral = Vector3.Dot(pelvis.position - idlePelvis, rig.transform.right);
+            Check(Mathf.Abs(lateral - (time < 3f ? .015f : -.015f)) < .001f, "idle sway excursion");
+            Check(Vector3.Distance(left.position, idleLeft) < .003f
+                && Vector3.Distance(right.position, idleRight) < .003f, "idle feet drift");
+            lower.Restore();
+        }
+        Check(Vector3.Distance(pelvis.position, idlePelvis) < .001f, "idle base pose restoration");
+        Debug.Log("[LowerQA] PASS idle sway and planted feet");
         foreach(float strength in new[]{0f,.5f,1f}){
             Call("RestoreAnimation"); body.RequestCalibration(); body.SetStrength(strength);
             Feed(0,100);

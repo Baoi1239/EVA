@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -17,6 +18,8 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
         internal float weight, footWeight;
         private Vector3 meanUpper, meanLower, meanFoot;
         private float upperLength, lowerLength, referenceLength;
+        private readonly List<float> upperSamples = new List<float>();
+        private readonly List<float> lowerSamples = new List<float>();
         internal float soleDepth, neutralSoleDepth;
         internal Vector3 ankleOrigin, toeLever, desired, hint, previousTarget, contact;
         internal Vector3 animatedAnkle;
@@ -76,8 +79,8 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
             meanUpper = Vector3.Lerp(meanUpper, (kneePoint - hipPoint).normalized, fraction);
             meanLower = Vector3.Lerp(meanLower, (anklePoint - kneePoint).normalized, fraction);
             meanFoot = Vector3.Lerp(meanFoot, footAxis.normalized, fraction);
-            float measuredLength = Vector3.Distance(hipPoint, kneePoint) + Vector3.Distance(kneePoint, anklePoint);
-            referenceLength = Mathf.Lerp(referenceLength, measuredLength, fraction);
+            upperSamples.Add(Vector3.Distance(hipPoint, kneePoint));
+            lowerSamples.Add(Vector3.Distance(kneePoint, anklePoint));
             neutralSoleDepth = Mathf.Lerp(neutralSoleDepth, soleDepth, fraction);
         }
 
@@ -93,6 +96,8 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
 
         internal void BeginWindow()
         {
+            upperSamples.Clear();
+            lowerSamples.Clear();
             firstAnkle = quietAnkle;
             firstKnee = quietKnee;
             firstAxis = footAxis;
@@ -100,6 +105,9 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
 
         internal void CaptureReference()
         {
+            upperSamples.Sort();
+            lowerSamples.Sort();
+            referenceLength = upperSamples[upperSamples.Count / 2] + lowerSamples[lowerSamples.Count / 2];
             upperLength = Vector3.Distance(thigh.position, calf.position);
             lowerLength = Vector3.Distance(calf.position, ankle.position);
             neutralAnkle = meanUpper.normalized * upperLength + meanLower.normalized * lowerLength;
@@ -175,6 +183,23 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
                 reach = Mathf.Sqrt(Mathf.Max(0f, upper * upper + lower * lower + 2f * upper * lower * Mathf.Cos(bend)));
             }
 
+            SolveAnkle(toAnkle, reach, upper, lower, hint, weight);
+            ankle.rotation = Quaternion.Slerp(ankle.rotation, footTurn * footOrigin, footWeight);
+        }
+
+        internal void HoldIdleAnkle(Vector3 position, Quaternion rotation, Vector3 forward)
+        {
+            Vector3 target = position - thigh.position;
+            float upper = Vector3.Distance(thigh.position, calf.position);
+            float lower = Vector3.Distance(calf.position, ankle.position);
+            if (target.sqrMagnitude < .00001f || Mathf.Min(upper, lower) < .001f) return;
+            float reach = Mathf.Clamp(target.magnitude, Mathf.Abs(upper - lower) + .0001f, upper + lower);
+            SolveAnkle(target, reach, upper, lower, forward, .1f);
+            ankle.rotation = rotation;
+        }
+
+        private void SolveAnkle(Vector3 toAnkle, float reach, float upper, float lower, Vector3 hint, float weight)
+        {
             Vector3 axis = toAnkle.normalized;
             Vector3 animatedPole = Vector3.ProjectOnPlane(calf.position - thigh.position, axis);
             Vector3 measuredPole = Vector3.ProjectOnPlane(hint, axis);
@@ -189,7 +214,6 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
             thigh.rotation = Quaternion.FromToRotation(calf.position - thigh.position, knee - thigh.position) * thigh.rotation;
             calf.rotation = Quaternion.FromToRotation(ankle.position - calf.position,
                 thigh.position + axis * reach - calf.position) * calf.rotation;
-            ankle.rotation = Quaternion.Slerp(ankle.rotation, footTurn * footOrigin, footWeight);
         }
     }
 
@@ -209,6 +233,7 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
     private Transform pelvis, root;
     private bool bound, applied;
     private EVAMirroringSnapshot previousSnapshot;
+    private string selectionId;
     private int trackingGeneration;
     private bool seedFilters;
     private long stableSince = -1;
@@ -216,7 +241,7 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
     private Vector3 neutralHipCenter;
     private Vector3 neutralAcross, firstAcross, shift, pelvisBasePosition;
     private Quaternion pelvisBaseRotation, tilt = Quaternion.identity;
-    private float pelvisWeight;
+    private float pelvisWeight, idleWeight;
 
     private readonly EVAOneEuroVector3 shiftFilter = new EVAOneEuroVector3(1.5f, 1.5f, 1.0f);
     private readonly EVAOneEuroQuaternion tiltFilter = new EVAOneEuroQuaternion(1.5f, 0.03f, 1.0f);
@@ -246,11 +271,21 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
 
         var snapshot = receiver && receiver.HasFreshPose ? receiver.LatestSnapshot : null;
         Tick(snapshot, Time.deltaTime);
+        float idleTarget = rig.GetCurrentAnimatorStateInfo(0).IsName("Base Layer.Idle") ? 1f : 0f;
+        idleWeight = Mathf.MoveTowards(idleWeight, idleTarget, Time.deltaTime / fadeSeconds);
+        ApplyIdleSway(rig.transform, Time.time, idleWeight * (1f - pelvisWeight));
     }
 
     private void Tick(EVAMirroringSnapshot snapshot, float seconds)
     {
         if (!bound) return;
+        string incomingSelection = snapshot?.Frame.selectionId;
+        if (!string.IsNullOrEmpty(incomingSelection) && incomingSelection != selectionId)
+        {
+            selectionId = incomingSelection;
+            ResetCalibration();
+        }
+
         if (snapshot != null && trackingGeneration != snapshot.Generation)
         {
             trackingGeneration = snapshot.Generation;
@@ -443,6 +478,33 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
             pelvis.position += Vector3.up * ((HeightError(Left) + HeightError(Right)) / supports);
         }
         return Quaternion.Inverse(orientation) * worldOffset * orientation;
+    }
+
+    private void ApplyIdleSway(Transform root, float seconds, float weight)
+    {
+        if (weight <= 0f) return;
+        if (!applied)
+        {
+            pelvisBasePosition = pelvis.localPosition;
+            pelvisBaseRotation = pelvis.localRotation;
+            foreach (Leg leg in new[] { Left, Right })
+            {
+                leg.thighBase = leg.thigh.localRotation;
+                leg.calfBase = leg.calf.localRotation;
+                leg.footBase = leg.ankle.localRotation;
+            }
+            applied = true;
+        }
+
+        Vector3 leftPosition = Left.ankle.position;
+        Vector3 rightPosition = Right.ankle.position;
+        Quaternion leftRotation = Left.ankle.rotation;
+        Quaternion rightRotation = Right.ankle.rotation;
+        float sway = Mathf.Sin(seconds * (2f * Mathf.PI / 6f));
+        pelvis.position += root.right * (.015f * sway * weight)
+            - root.up * (.004f * Mathf.Abs(sway) * weight);
+        Left.HoldIdleAnkle(leftPosition, leftRotation, root.forward);
+        Right.HoldIdleAnkle(rightPosition, rightRotation, root.forward);
     }
 
     public void Restore()
