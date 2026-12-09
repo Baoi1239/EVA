@@ -78,6 +78,23 @@ measured minimum requirements. VR needs additional rendering capacity.
 
 ## Set up a supported NVIDIA PC
 
+For **speech and webcam mirroring together**, open 64-bit PowerShell in the
+project folder and run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup_eva.ps1
+```
+
+This Windows setup uses winget for missing prerequisites and runs the backend
+and mirroring installers in their separate Python environments. Install a working
+NVIDIA driver first. For an Editor outside the standard Unity Hub folder, pass
+`-UnityEditorPath "D:\path\to\Editor\Unity.exe"`. If the Editor is missing,
+confirm the version requested by the script in Unity Hub. Open the project in
+that Editor to restore Unity packages and generate its Library folder.
+See [the mirroring guide](Mirroring/README.md) to start the pose service and demo.
+
+For **speech backend setup only**, use the steps below.
+
 Install a suitable NVIDIA driver, Python **3.11 x64**, Git/Git LFS, Unity Hub,
 Unity **6000.3.12f1**, and the Microsoft Visual C++ x64 Runtime. The setup script
 can install Ollama using winget; otherwise install Ollama manually first.

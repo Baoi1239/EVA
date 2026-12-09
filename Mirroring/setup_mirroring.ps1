@@ -11,7 +11,8 @@ if (-not $PythonPath) {
     if (-not $PythonPath) { $PythonPath = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe' }
 }
 if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) { throw 'Python 3.11 x64 fehlt. -PythonPath angeben.' }
-& $PythonPath -c 'import sys, struct; assert sys.version_info[:2] == (3,11) and struct.calcsize("P") == 8'
+$pythonCheck = "import sys, struct; assert sys.version_info[:2] == (3,11) and struct.calcsize('P') == 8"
+& $PythonPath -c $pythonCheck
 if ($LASTEXITCODE -ne 0) { throw 'Python 3.11 x64 erforderlich.' }
 $venvDir = Join-Path $scriptDir '.venv'
 if (-not (Test-Path -LiteralPath $venvDir)) {
@@ -19,7 +20,7 @@ if (-not (Test-Path -LiteralPath $venvDir)) {
     if ($LASTEXITCODE -ne 0) { throw 'Venv-Erstellung fehlgeschlagen.' }
 }
 $venvPython = Join-Path $venvDir 'Scripts\python.exe'
-& $venvPython -c 'import sys, struct; assert sys.version_info[:2] == (3,11) and struct.calcsize("P") == 8'
+& $venvPython -c $pythonCheck
 if ($LASTEXITCODE -ne 0) { throw 'Vorhandene Mirroring-Venv ist nicht Python 3.11 x64.' }
 & $venvPython -m pip install -r (Join-Path $scriptDir 'requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Paketinstallation fehlgeschlagen.' }
