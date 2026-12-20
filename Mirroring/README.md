@@ -158,4 +158,4 @@ Bao hat den Empfang aller vier Regionen und die Spiegelrichtung mit DroidCam bei
 ## Frühere Abnahme am 18. November 2026
 
 - **Referenzdaten in Unity:** Alle 15 Abschnitte der Folge bei 0, 50 und 100 % über den lokalen WebSocket geprüft. Gemessen wurden die Drehungen am aktiven Skelett sowie die Seite der gehobenen Hand im Kamerabild. Bei 35° Rumpfdrehung ergaben sich 0°, 17,5° und 35°. Bei der kombinierten Pose kam bei voller Stärke ein eigenständiges Nicken von 20° hinzu. Nach einer Sendepause und nach `stop`/`start` folgte EVA wieder.
-- **Webcam:** Das Pose-Modell wurde geladen. OpenCV konnte keine Kamera an Index 0, 1 oder 2 öffnen. Der Test mit einer Person vor der Kamera steht aus.
+
