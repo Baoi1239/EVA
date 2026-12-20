@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 using NativeWebSocket;
@@ -57,6 +58,7 @@ public sealed class EVAPoseReceiver : MonoBehaviour
     {
         public string type;
         public string state;
+        public string code;
         public string message;
     }
 
@@ -66,6 +68,10 @@ public sealed class EVAPoseReceiver : MonoBehaviour
 
     private WebSocket socket;
     private bool connecting;
+    private int sourceFailures;
+    private float firstPoseAt = -1f;
+    private const int MaxRetries = 3;
+    public bool RetryRequired { get; private set; }
     private float nextConnectAt;
     private long lastSequence = -1;
     private readonly EVAPoseContinuity continuity = new EVAPoseContinuity();
@@ -88,6 +94,13 @@ public sealed class EVAPoseReceiver : MonoBehaviour
     private void OnEnable()
     {
         Application.runInBackground = true;
+        RetrySource();
+    }
+
+    public void RetrySource()
+    {
+        RetryRequired = false;
+        sourceFailures = 0;
         nextConnectAt = 0f;
     }
 
@@ -96,20 +109,42 @@ public sealed class EVAPoseReceiver : MonoBehaviour
 #if !UNITY_WEBGL || UNITY_EDITOR
         socket?.DispatchMessageQueue();
 #endif
-        if (!connecting && !IsConnected && Time.realtimeSinceStartup >= nextConnectAt)
+        if (!RetryRequired && !connecting && !IsConnected && Time.realtimeSinceStartup >= nextConnectAt)
             _ = ConnectAsync();
+    }
+
+    private WebSocket LocalSocket()
+    {
+        if (!Uri.TryCreate(serviceUrl, UriKind.Absolute, out var uri)
+            || uri.Scheme != "ws" || uri.Host != "127.0.0.1" || uri.UserInfo.Length != 0
+            || uri.PathAndQuery != "/" || uri.Fragment.Length != 0)
+            throw new InvalidOperationException("Lokale Pose-Adresse erforderlich");
+        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "EVA", "Mirroring", $"pose-{uri.Port}.token");
+        string key = File.ReadAllText(path).Trim();
+        if (key.Length != 43 || !System.Text.RegularExpressions.Regex.IsMatch(key, @"^[A-Za-z0-9_-]+$"))
+            throw new InvalidDataException("Ungültiger Sitzungsschlüssel");
+        return new WebSocket(uri.AbsoluteUri, new Dictionary<string, string> { ["Authorization"] = "Bearer " + key });
     }
 
     private async Task ConnectAsync()
     {
-        connecting = true;
         nextConnectAt = Time.realtimeSinceStartup + reconnectSeconds;
-        var candidate = new WebSocket(serviceUrl);
+        WebSocket candidate;
+        try { candidate = LocalSocket(); }
+        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException
+                                      || error is InvalidOperationException || error is InvalidDataException)
+        {
+            LastStatus = "Lokalen Pose-Dienst starten oder Sitzung prüfen";
+            return;
+        }
+        connecting = true;
         socket = candidate;
         candidate.OnOpen += () =>
         {
             if (socket != candidate || !isActiveAndEnabled) return;
             lastSequence = -1;
+            firstPoseAt = -1f;
             continuity.Miss();
             LastStatus = "Connected; starting camera";
             _ = SendStartAsync(candidate);
@@ -120,13 +155,13 @@ public sealed class EVAPoseReceiver : MonoBehaviour
         };
         candidate.OnError += error =>
         {
-            if (socket == candidate) LastStatus = "WebSocket error: " + error;
+            if (socket == candidate && !RetryRequired) LastStatus = "WebSocket error: " + error;
         };
         candidate.OnClose += code =>
         {
             if (socket != candidate) return;
             continuity.Miss();
-            LastStatus = "Disconnected: " + code;
+            if (!RetryRequired) LastStatus = "Disconnected: " + code;
             nextConnectAt = Time.realtimeSinceStartup + reconnectSeconds;
         };
         try { await candidate.Connect(); }
@@ -176,6 +211,10 @@ public sealed class EVAPoseReceiver : MonoBehaviour
             else if (frame.type == "error")
             {
                 continuity.Miss();
+                if (serviceMessage?.code == "source_failed")
+                    RetryRequired = ++sourceFailures > MaxRetries;
+                else if (serviceMessage?.code == "record_failed" || serviceMessage?.code == "replay_failed")
+                    RetryRequired = true;
             }
             return;
         }
@@ -185,6 +224,10 @@ public sealed class EVAPoseReceiver : MonoBehaviour
             return;
 
         lastSequence = frame.sequence;
+        // Even an empty frame means the camera is delivering images. Avoid a
+        // retry loop if the source keeps failing immediately after opening.
+        if (firstPoseAt < 0f) firstPoseAt = Time.realtimeSinceStartup;
+        if (Time.realtimeSinceStartup - firstPoseAt >= 5f) sourceFailures = 0;
         if (!string.IsNullOrEmpty(frame.selectionId) && frame.selectionId != selectionId)
         {
             if (selectionId != null || LatestSnapshot != null)

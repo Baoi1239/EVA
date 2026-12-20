@@ -41,28 +41,27 @@ class PoseQuality:
         if sum(visible(i) for i in anchors) < 3:
             return [], regions
 
-        shoulder = math.dist(xyz[11], xyz[12])
-        hip = math.dist(xyz[23], xyz[24])
-        across = tuple(a - b for a, b in zip(xyz[11], xyz[12]))
-        up = tuple((xyz[11][k] + xyz[12][k] - xyz[23][k] - xyz[24][k]) * .5 for k in range(3))
-        height = math.hypot(*up)
-        if not (.09 < shoulder < .85 and .07 < hip < .75 and .12 < height < 1.
-                and abs(sum(a * b for a, b in zip(across, up))) < .92 * shoulder * height):
-            return [], regions
-
         if self.last_torso_ms is not None and timestamp - self.last_torso_ms > 2000:
             self.torso_lengths = None
             self.lengths.clear()
             self.last_segments.clear()
             self.pending.clear()
 
-        dimensions = (shoulder, hip, height)
-        if self.torso_lengths and any(not .65 * ref <= value <= 1.5 * ref
-                                      for ref, value in zip(self.torso_lengths, dimensions)):
-            return [], regions
-
-        self.last_torso_ms = timestamp
+        # A hidden anchor cannot be used to judge the other three or update baselines.
         if all(visible(i) for i in anchors):
+            shoulder = math.dist(xyz[11], xyz[12])
+            hip = math.dist(xyz[23], xyz[24])
+            across = tuple(a - b for a, b in zip(xyz[11], xyz[12]))
+            up = tuple((xyz[11][k] + xyz[12][k] - xyz[23][k] - xyz[24][k]) * .5 for k in range(3))
+            height = math.hypot(*up)
+            if not (.09 < shoulder < .85 and .07 < hip < .75 and .12 < height < 1.
+                    and abs(sum(a * b for a, b in zip(across, up))) < .92 * shoulder * height):
+                return [], regions
+            dimensions = (shoulder, hip, height)
+            if self.torso_lengths and any(not .65 * ref <= value <= 1.5 * ref
+                                          for ref, value in zip(self.torso_lengths, dimensions)):
+                return [], regions
+            self.last_torso_ms = timestamp
             self.torso_lengths = tuple(.97 * a + .03 * b for a, b in zip(self.torso_lengths or dimensions, dimensions))
             regions["torso"] = True
 

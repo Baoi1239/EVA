@@ -1,11 +1,30 @@
 """Regression checks for anatomical side assignment in the webcam service."""
 import unittest
+from itertools import product
+from random import Random
 from types import SimpleNamespace as Record
 
 from pose_server import HandMatcher, PlaybackWorker
 
 
 class HandMatcherTest(unittest.TestCase):
+    def test_sparse_assignment_matches_exhaustive_reference(self):
+        rng = Random(42)
+        for size in range(9):
+            for _ in range(8):
+                costs = {(i, side): rng.choice((.02, .02, .031, .09, .2, float("inf")))
+                         for i in range(size) for side in ("left", "right")}
+                ranked = []
+                for assignment in product((None, "left", "right"), repeat=size):
+                    if assignment.count("left") > 1 or assignment.count("right") > 1:
+                        continue
+                    score = sum(costs[i, s] if s else .19 for i, s in enumerate(assignment))
+                    ranked.append((score, assignment))
+                best, choice = min(ranked, key=lambda row: row[0])
+                expected = [side if all(a[i] == side for score, a in ranked if score - best < .018)
+                            else None for i, side in enumerate(choice)]
+                self.assertEqual(HandMatcher.assign(costs, size), expected)
+
     def setUp(self):
         self.matcher = HandMatcher()
         self.fist = PlaybackWorker.hand("left", (2, 2, 2, 2, 2))["landmarks"]

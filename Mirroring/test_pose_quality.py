@@ -42,6 +42,14 @@ class PoseQualityTest(unittest.TestCase):
             pose[i]["presence"] = .1
         self.assertFalse(self.quality.screen(pose, self.image, 33))
 
+    def test_hidden_hip_does_not_invalidate_visible_limbs(self):
+        pose = PlaybackWorker.pose()
+        pose[23].update(visibility=.1, x=5.)
+        points, regions = self.quality.screen_with_regions(pose, self.image, 33)
+        self.assertEqual(len(points), 33)
+        self.assertEqual(regions, dict(torso=False, head=True, leftArm=True,
+                                       rightArm=True, leftLeg=False, rightLeg=True))
+
     def test_departure_packets_drop_hands_and_allow_return(self):
         worker = PlaybackWorker(0)
         for frame in range(5):

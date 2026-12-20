@@ -1,6 +1,8 @@
 """Optional read-only development view served on the pose server's loopback port."""
 from datetime import datetime
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+import secrets
 
 import cv2
 from websockets.datastructures import Headers
@@ -36,6 +38,9 @@ async function refresh() {
     save.disabled = false;
     status.textContent = '';
   } catch {
+    canvas.hidden = true;
+    save.disabled = true;
+    canvas.width = 0;
     status.textContent = 'Warte auf Kamerabilder';
   } finally {
     setTimeout(refresh, 120);
@@ -81,14 +86,51 @@ def render_frame(frame, poses, edges, selected, matched, progress, target, captu
     return encoded.tobytes() if ok else None
 
 
-def preview_routes(service):
+LOGIN_PAGE = """<!doctype html><html lang="de"><meta charset="utf-8">
+<title>EVA Posevorschau</title><p id="info">Vorschau wird geöffnet …</p>
+<script>
+const key = location.hash.slice(1);
+history.replaceState(null, '', '/preview/open');
+fetch('/preview/session', {
+  headers: {Authorization: 'Bearer ' + key}, cache: 'no-store'
+}).then(response => {
+  if (!response.ok) throw new Error();
+  location.replace('/preview');
+}).catch(() => {
+  document.querySelector('#info').textContent = 'Bitte aktuellen Link aus dem Terminal öffnen.';
+});
+</script></html>"""
+
+
+def preview_routes(service, login_key):
+    session = secrets.token_urlsafe(32)
+
     def response(content_type, body):
         return Response(200, "OK", Headers({
             "Content-Type": content_type, "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin",
+            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; "
+                                       "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
             "Content-Length": str(len(body)), "Connection": "close",
         }), body)
 
     def handle(connection, request):
+        if request.path == "/preview/open":
+            return response("text/html; charset=utf-8", LOGIN_PAGE.encode())
+        if request.path == "/preview/session":
+            if request.headers.get_all("Authorization") == ["Bearer " + login_key]:
+                reply = response("text/plain", b"OK")
+                reply.headers["Set-Cookie"] = (
+                    f"eva_preview={session}; Path=/preview; HttpOnly; SameSite=Strict")
+                return reply
+            return connection.respond(HTTPStatus.FORBIDDEN, "Link ungueltig")
+        cookies = SimpleCookie()
+        try:
+            cookies.load("; ".join(request.headers.get_all("Cookie")))
+        except CookieError:
+            cookies.clear()
+        if "eva_preview" not in cookies or cookies["eva_preview"].value != session:
+            return connection.respond(HTTPStatus.FORBIDDEN, "Link aus dem Terminal verwenden")
         if request.path == "/preview":
             return response("text/html; charset=utf-8", PAGE.encode())
         if request.path == "/preview/frame.png":
@@ -97,6 +139,6 @@ def preview_routes(service):
             if frame is None:
                 return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "Warte auf Kamerabilder")
             return response("image/png", frame)
-        return None
+        return connection.respond(HTTPStatus.NOT_FOUND, "Unbekannter Pfad")
 
     return handle

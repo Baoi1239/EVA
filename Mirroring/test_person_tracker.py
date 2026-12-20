@@ -6,11 +6,10 @@ import unittest
 import numpy as np
 from mediapipe.tasks.python import vision
 from websockets.asyncio.client import connect
-from websockets.asyncio.server import serve
 
 from person_tracker import PersonTracker
-from pose_preview import preview_routes, render_frame
-from pose_server import HandMatcher, PoseService
+from pose_preview import render_frame
+from pose_server import HandMatcher, PoseService, local_server
 
 
 def pose(x, raised=False):
@@ -22,6 +21,26 @@ def pose(x, raised=False):
 
 
 class PersonTrackerTest(unittest.TestCase):
+    def test_partial_association_is_bounded_and_never_used_for_selection(self):
+        for hidden in (11, 12, 23, 24):
+            tracker = PersonTracker()
+            partial = pose(.51, True)
+            partial[hidden].visibility = .1
+            partial[hidden].x = .99
+            for t in range(0, 1100, 100):
+                self.assertIsNone(tracker.update([partial], t)[0])
+            for t in range(1100, 2200, 100):
+                tracker.update([pose(.5, True)], t)
+            target = tracker.target
+            self.assertIsNotNone(target)
+            self.assertEqual(tracker.update([partial], 2300)[0], 0)
+            self.assertEqual(partial[hidden].x, .99)
+            self.assertIsNone(tracker.update([partial, partial], 2400)[0])
+            self.assertEqual(tracker.update([partial], 2600)[0], 0)
+            self.assertIsNone(tracker.update([partial], 2700)[0])
+            self.assertEqual(tracker.update([pose(.5)], 2800)[0], 0)
+            self.assertEqual(tracker.target, target)
+
     def test_select_and_follow_when_detection_order_changes(self):
         tracker = PersonTracker()
         for t in range(0, 1000, 100):
@@ -68,23 +87,36 @@ class PreviewTest(unittest.IsolatedAsyncioTestCase):
                            0, {0: 1}, {}, 1, 0)
         self.assertFalse(frame.any())
         service = PoseService(None)
-        async with serve(service.handler, '127.0.0.1', 0,
-                         process_request=preview_routes(service)) as server:
+        async with local_server(service, 0, "test-client", "test-preview") as server:
             port = server.sockets[0].getsockname()[1]
-            async with connect(f'ws://127.0.0.1:{port}', proxy=None, close_timeout=2) as unity:
+            async with connect(f'ws://127.0.0.1:{port}', proxy=None, close_timeout=2,
+                               additional_headers={"Authorization": "Bearer test-client"}) as unity:
                 self.assertIn('idle', await asyncio.wait_for(unity.recv(), 3))
                 service.worker = SimpleNamespace(preview_frame=png,
                                                  stop_event=asyncio.Event())
                 try:
-                    def get(path):
+                    def get(path, headers=None):
                         connection = HTTPConnection('127.0.0.1', port, timeout=3)
                         try:
-                            connection.request('GET', path)
-                            return connection.getresponse().read()
+                            connection.request('GET', path, headers=headers or {})
+                            reply = connection.getresponse()
+                            return reply.status, reply.read(), reply.getheader("Set-Cookie")
                         finally:
                             connection.close()
-                    self.assertIn(b'Standbild speichern', await asyncio.to_thread(get, '/preview'))
-                    self.assertEqual(await asyncio.to_thread(get, '/preview/frame.png'), png)
+                    for path in ('/preview', '/preview/frame.png', '/preview/session'):
+                        self.assertEqual((await asyncio.to_thread(get, path))[0], 403)
+                    login = {"Authorization": "Bearer test-preview"}
+                    status, _, cookie = await asyncio.to_thread(get, '/preview/session', login)
+                    self.assertEqual(status, 200)
+                    self.assertIn("HttpOnly", cookie)
+                    self.assertIn("SameSite=Strict", cookie)
+                    headers = {"Cookie": cookie.split(";")[0]}
+                    self.assertIn(b'Standbild speichern', (await asyncio.to_thread(get, '/preview', headers))[1])
+                    self.assertEqual((await asyncio.to_thread(get, '/preview/frame.png', headers))[1], png)
+                    for extra in ({"Host": "invalid.example"}, {"Origin": "https://invalid.example"}):
+                        self.assertEqual((await asyncio.to_thread(get, '/preview', headers | extra))[0], 403)
+                    service.worker.stop_event.set()
+                    self.assertEqual((await asyncio.to_thread(get, '/preview/frame.png', headers))[0], 503)
                     self.assertTrue(service.connected)
                 finally:
                     service.worker = None

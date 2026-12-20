@@ -9,6 +9,18 @@ speech, Ollama generates a reply, and Piper produces speech. Unity plays the
 streamed audio with synchronized mouth movements. The prepared models run locally;
 initial installation and downloads need internet access.
 
+## Code navigation
+
+Start with the [change guide](CODEBASE.md) to find the scripts, scenes and
+checks for a task. Open [codebase.html](codebase.html) locally to explore the
+dependencies of a selected file, or search the [reference index](CODEBASE-INDEX.md).
+On Windows, `python tools/watch_codebase.py --start` starts the local background
+watcher. Use `--status` or `--stop` to inspect or stop it. It updates the graph,
+the index and the marked section of CODEBASE.md after saves, including new source
+files before staging. Keep codebase-version.js next to codebase.html for live
+refresh in a local browser. Run `python tools/codebase.py --check` for a read-only
+check or `python tools/codebase.py` for a one-time update.
+
 ## Current application
 
 - Automatic startup starts or reuses Ollama and the Python backend. A loading

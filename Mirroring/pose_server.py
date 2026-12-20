@@ -3,11 +3,14 @@ import argparse
 import asyncio
 import contextlib
 from dataclasses import dataclass
-from itertools import product
+from http import HTTPStatus
+from itertools import count, product
 import json
 import math
 import os
 from pathlib import Path
+import secrets
+import tempfile
 import threading
 import time
 from uuid import uuid4
@@ -101,20 +104,10 @@ class HandMatcher:
                 elif distance < .18:
                     costs[i, side] = distance
 
-        ranked = []
-        for assignment in product((None, 'left', 'right'), repeat=len(observations)):
-            assigned = [s for s in assignment if s]
-            if len(assigned) != len(set(assigned)):
-                continue
-            cost = sum(costs.get((i, s), math.inf) if s else .19 for i, s in enumerate(assignment))
-            if math.isfinite(cost):
-                ranked.append((cost, assignment))
-        if not ranked:
-            return []
-        best, assignment = min(ranked, key=lambda row: row[0])
+        assignment = self.assign(costs, len(observations))
         hands = []
         for i, side in enumerate(assignment):
-            if not side or any(score - best < .018 and alternative[i] != side for score, alternative in ranked):
+            if not side:
                 continue
             obs = observations[i]
             if anchored[i, side]:
@@ -126,6 +119,29 @@ class HandMatcher:
                 self.history[side] = (anchor_time, HandObservation(obs.wrist, last.extension, last.label, obs.world))
             hands.append(dict(side=side, landmarks=[dict(x=p.x, y=p.y, z=p.z) for p in obs.world]))
         return hands
+
+    @staticmethod
+    def assign(costs, size):
+        """Only one observation per side. Keep near ties for ambiguity rejection."""
+        ranked = []
+        choices = [None, *range(size)]
+        for left, right in product(choices, repeat=2):
+            if left is not None and left == right:
+                continue
+            score = .19 * (size - (left is not None) - (right is not None))
+            if left is not None:
+                score += costs.get((left, "left"), math.inf)
+            if right is not None:
+                score += costs.get((right, "right"), math.inf)
+            if math.isfinite(score):
+                ranked.append((score, left, right))
+        best, left, right = min(ranked, key=lambda row: row[0])
+        result = [None] * size
+        for column, side, index in ((1, "left", left), (2, "right", right)):
+            if index is not None and not any(
+                    row[0] - best < .018 and row[column] != index for row in ranked):
+                result[index] = side
+        return result
 
 
 class LatestFrameGrabber:
@@ -174,6 +190,19 @@ class LatestFrameGrabber:
         self.thread.join()
 
 
+class RecordingError(Exception):
+    """A failed recording needs operator attention, not a camera reconnect."""
+
+
+def recording_paths(path):
+    """One generator per service. Never overwrite an earlier session."""
+    for session in count(1):
+        if path is None or session == 1:
+            yield path
+        else:
+            yield path.with_name(f"{path.stem}-{session:03d}{path.suffix}")
+
+
 class BaseWorker:
     """Common snapshot publication, optional JSONL recording, and wake-up callback."""
     def __init__(self, on_publish=None, record_path=None):
@@ -187,8 +216,23 @@ class BaseWorker:
 
     def _open_recorder(self):
         if self.record_path is not None:
-            self.record_path.parent.mkdir(parents=True, exist_ok=True)
-            self._record_file = self.record_path.open("x", encoding="utf-8")
+            try:
+                self.record_path.parent.mkdir(parents=True, exist_ok=True)
+                self._record_file = self.record_path.open("x", encoding="utf-8")
+            except OSError as error:
+                raise RecordingError(str(error)) from error
+            print(f"Aufzeichnung: {self.record_path}", flush=True)
+
+    def fail(self, error, code="source_failed"):
+        print(f"Pose-Quelle: {error}", flush=True)
+        if isinstance(error, RecordingError):
+            code = "record_failed"
+        message = {
+            "source_failed": "Kamera ausgefallen",
+            "record_failed": "Aufzeichnung fehlgeschlagen (siehe Terminal)",
+            "replay_failed": "Wiedergabe fehlgeschlagen (siehe Terminal)",
+        }[code]
+        self.publish(type="error", code=code, message=message, valid=False)
 
     def _close_recorder(self):
         if self._record_file is not None:
@@ -197,11 +241,14 @@ class BaseWorker:
             self._record_file = None
 
     def publish(self, **message):
+        if self._record_file is not None and message.get("type") == "pose":
+            try:
+                self._record_file.write(json.dumps(message, allow_nan=False) + "\n")
+                self._record_file.flush()
+            except OSError as error:
+                raise RecordingError(str(error)) from error
         with self.lock:
             self.snapshot = message
-        if self._record_file is not None and message.get("type") == "pose":
-            self._record_file.write(json.dumps(message, allow_nan=False) + "\n")
-            self._record_file.flush()
         if self.on_publish is not None:
             self.on_publish()
 
@@ -263,7 +310,6 @@ class CaptureWorker(BaseWorker):
     def run(self):
         cap, grabber, detector, hand_detector = None, None, None, None
         try:
-            self._open_recorder()
             options = vision.PoseLandmarkerOptions(
                 base_options=mp_python.BaseOptions(
                     model_asset_path=str(self.model),
@@ -287,6 +333,7 @@ class CaptureWorker(BaseWorker):
             cap = self.open_source(self.index)
             if not cap.isOpened():
                 raise RuntimeError(f"Kamera {self.index} nicht verfuegbar")
+            self._open_recorder()
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -350,7 +397,7 @@ class CaptureWorker(BaseWorker):
                         selected, matched, progress, self.tracker.target, captured_at)
                     last_preview_ts = capture_ts
         except Exception as error:
-            self.publish(type="error", message=str(error), valid=False)
+            self.fail(error)
         finally:
             self.preview_frame = None
             try:
@@ -372,44 +419,83 @@ class JsonlReplayWorker(BaseWorker):
         super().__init__(on_publish=on_publish)
         self.replay_path = Path(replay_path)
 
+    @staticmethod
+    def validate(record):
+        def points(data, size, fields):
+            return (isinstance(data, list) and len(data) == size and all(
+                isinstance(p, dict) and all(type(p.get(k)) in (int, float)
+                                            and math.isfinite(p[k]) and abs(p[k]) <= 3.4e38
+                                            for k in fields) for p in data))
+
+        stamp = record.get("sourceTimestampMs")
+        if (type(record.get("schemaVersion")) is not int or record["schemaVersion"] != 1
+                or record.get("coordinateSpace") != "mediapipe_world_m"
+                or type(stamp) is not int or not 0 <= stamp < 2**63
+                or type(record.get("valid")) is not bool
+                or not isinstance(record.get("selectionId"), (str, type(None)))):
+            raise ValueError("Ungueltige Pose-Metadaten")
+        regions = record.get("regions", {})
+        if not isinstance(regions, dict) or not all(type(v) is bool for v in regions.values()):
+            raise ValueError("Ungueltige Regionsmaske")
+        size = 33 if record["valid"] else 0
+        if not points(record.get("landmarks"), size, ("x", "y", "z", "visibility", "presence")):
+            raise ValueError("Ungueltige Koerperpunkte")
+        hands = record.get("hands", [])
+        if (not isinstance(hands, list) or len(hands) > (2 if size else 0)
+                or not all(isinstance(h, dict) and h.get("side") in ("left", "right")
+                           and points(h.get("landmarks"), 21, "xyz") for h in hands)
+                or len({h["side"] for h in hands}) != len(hands)):
+            raise ValueError("Ungueltige Handpunkte")
+        # Reject non-finite numbers in optional fields before waking the sender.
+        json.dumps(record, allow_nan=False)
+
+    def records(self):
+        with self.replay_path.open(encoding="utf-8") as stream:
+            previous = None
+            for number, line in enumerate(stream, 1):
+                if self.stop_event.is_set():
+                    return
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                    if not isinstance(item, dict):
+                        raise ValueError("JSON-Objekt erwartet")
+                    if item.get("type") != "pose":
+                        continue
+                    self.validate(item)
+                    stamp = item["sourceTimestampMs"]
+                    if previous is not None and not 0 <= stamp - previous < threading.TIMEOUT_MAX * 1000:
+                        raise ValueError("Ungueltiger Zeitabstand")
+                    previous = stamp
+                except (ValueError, OverflowError) as error:
+                    raise ValueError(f"Zeile {number}: {error}") from error
+                yield item
+
     def run(self):
         try:
-            records = []
-            with self.replay_path.open("r", encoding="utf-8") as handle:
-                for line in handle:
-                    if self.stop_event.is_set():
-                        return
-                    line = line.strip()
-                    if not line:
-                        continue
-                    item = json.loads(line)
-                    if item.get("type") == "pose":
-                        records.append(item)
-            if not records:
-                raise RuntimeError(f"Keine Pose-Frames in {self.replay_path}")
             self.publish(type="status", state="capturing", message=f"Replay aktiv: {self.replay_path.name}")
             while not self.stop_event.is_set():
-                prev_src_ts = None
-                for record in records:
+                first = None
+                for record in self.records():
                     if self.stop_event.is_set():
                         return
-                    src_ts = int(record.get("sourceTimestampMs", 0))
-                    if prev_src_ts is not None and src_ts > prev_src_ts:
-                        delay = (src_ts - prev_src_ts) / 1000.0
-                        if self.stop_event.wait(delay):
-                            return
-                    prev_src_ts = src_ts
+                    stamp = record["sourceTimestampMs"]
+                    if first is None:
+                        first = stamp
+                        start = time.monotonic()
+                    delay = (stamp - first) / 1000.0 - (time.monotonic() - start)
+                    if delay > 0 and self.stop_event.wait(delay):
+                        return
                     now_ms = time.monotonic_ns() // 1_000_000
-                    msg = dict(record)
-                    msg["sourceTimestampMs"] = now_ms
-                    msg["captureTimestampMs"] = now_ms
-                    msg["poseDoneTimestampMs"] = now_ms
-                    msg["timestampMs"] = now_ms
-                    self.publish(**msg)
+                    self.publish_pose(record["landmarks"], now_ms, record.get("hands"),
+                                      record.get("regions"), now_ms, record.get("selectionId"))
+                if first is None and not self.stop_event.is_set():
+                    raise ValueError("Keine Pose-Frames in der Replay-Datei")
                 if self.stop_event.wait(0.25):
                     return
         except Exception as error:
-            self.publish(type="error", message=str(error), valid=False)
+            self.fail(error, "replay_failed")
 
 
 class PlaybackWorker(BaseWorker):
@@ -559,7 +645,7 @@ class PlaybackWorker(BaseWorker):
                     if self.stop_event.is_set():
                         return
         except Exception as error:
-            self.publish(type="error", message=str(error), valid=False)
+            self.fail(error, "replay_failed")
         finally:
             self._close_recorder()
 
@@ -637,6 +723,9 @@ class PoseService:
                         sendTimestampMs=time.monotonic_ns() // 1_000_000,
                     )
                 await socket.send(json.dumps(snapshot, allow_nan=False))
+                if snapshot.get("code") in ("source_failed", "record_failed", "replay_failed"):
+                    await socket.close(1011, "Pose-Quelle beendet")
+                    return
 
         tasks = []
         try:
@@ -658,6 +747,50 @@ class PoseService:
                 self.connected = False
 
 
+def token_path(port):
+    base = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home() / ".local/share"
+    return base / "EVA" / "Mirroring" / f"pose-{port}.token"
+
+
+@contextlib.contextmanager
+def publish_token(path, key):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        handle.write(key.encode("ascii"))
+    try:
+        temp.replace(path)
+        yield
+    finally:
+        temp.unlink(missing_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            if path.read_text(encoding="ascii") == key:
+                path.unlink()
+
+
+def local_server(service, port, key, preview_key=None):
+    preview = preview_routes(service, preview_key) if preview_key else None
+
+    def authorize(connection, request):
+        host = f"127.0.0.1:{connection.local_address[1]}"
+        if request.headers.get_all("Host") != [host]:
+            return connection.respond(HTTPStatus.FORBIDDEN, "Lokaler Host erforderlich")
+        if request.path.startswith("/preview"):
+            if not preview:
+                return connection.respond(HTTPStatus.NOT_FOUND, "Vorschau deaktiviert")
+            origins = request.headers.get_all("Origin")
+            if origins and origins != ["http://" + host]:
+                return connection.respond(HTTPStatus.FORBIDDEN, "Ungueltige Herkunft")
+            return preview(connection, request)
+        if (request.path != "/" or "Origin" in request.headers
+                or request.headers.get_all("Authorization") != ["Bearer " + key]):
+            return connection.respond(HTTPStatus.FORBIDDEN, "Sitzungsschluessel erforderlich")
+        return None
+
+    return serve(service.handler, "127.0.0.1", port, max_size=2048, max_queue=4,
+                 origins=[None], process_request=authorize)
+
+
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8766)
@@ -671,6 +804,7 @@ async def main():
     parser.add_argument("--replay", type=Path, default=None,
                         help="Aufgezeichnete .jsonl-Datei wiedergeben; keine Webcam verwenden.")
     args = parser.parse_args()
+    paths = recording_paths(args.record)
 
     if args.preview and (args.replay or args.playback):
         parser.error("--preview benoetigt eine Webcam-Aufnahme")
@@ -683,7 +817,7 @@ async def main():
         service = PoseService(lambda _index, notify: JsonlReplayWorker(replay_path, on_publish=notify))
         source = f"JSONL-Replay ({replay_path.name})"
     elif args.playback:
-        service = PoseService(lambda index, notify: PlaybackWorker(index, on_publish=notify, record_path=args.record))
+        service = PoseService(lambda index, notify: PlaybackWorker(index, on_publish=notify, record_path=next(paths)))
         source = "Referenzdaten"
     else:
         if not args.model.is_file():
@@ -694,15 +828,18 @@ async def main():
             print("Hand-Modell fehlt; nur Oberkoerper aktiv. setup_mirroring.ps1 ausfuehren.", flush=True)
         service = PoseService(
             lambda index, notify: CaptureWorker(
-                index, model, hand_model, on_publish=notify, record_path=args.record, preview=args.preview))
+                index, model, hand_model, on_publish=notify, record_path=next(paths), preview=args.preview))
         source = f"Webcam ({model.name})"
 
-    print(f"Pose-Dienst: ws://127.0.0.1:{args.port}; {source} wartet auf Start", flush=True)
-    if args.preview:
-        print(f"Posevorschau: http://127.0.0.1:{args.port}/preview", flush=True)
-    async with serve(service.handler, "127.0.0.1", args.port, max_size=2048, max_queue=4,
-                     process_request=preview_routes(service) if args.preview else None):
-        await asyncio.Future()
+    key = secrets.token_urlsafe(32)
+    preview_key = secrets.token_urlsafe(32) if args.preview else None
+    async with local_server(service, args.port, key, preview_key) as server:
+        port = server.sockets[0].getsockname()[1]
+        with publish_token(token_path(port), key):
+            print(f"Pose-Dienst: ws://127.0.0.1:{port}; {source} wartet auf Start", flush=True)
+            if preview_key:
+                print(f"Posevorschau: http://127.0.0.1:{port}/preview/open#{preview_key}", flush=True)
+            await asyncio.Future()
 
 
 if __name__ == "__main__":

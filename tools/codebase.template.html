@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVA · Codebasis und Abhängigkeiten</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#152b34;--muted:#526773;--line:#d6e0e1;--teal:#007566;--paper:#f6f9f9;--mono:Consolas,ui-monospace,monospace}
+body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.5 'Segoe UI',system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:7px;min-width:0;padding:9px 11px}
+button,select{cursor:pointer}button:hover,select:hover{border-color:var(--teal);background:#effaf7}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e48c36;outline-offset:1px}
+button{text-align:left;overflow-wrap:anywhere}a{color:var(--teal);text-underline-offset:3px}
+header{background:#102831;color:#fff;display:flex;gap:14px;align-items:center;padding:17px 3vw;flex-wrap:wrap}
+header svg{color:#7ee0c3}header strong{letter-spacing:.08em;font-size:19px}
+header span{color:#c6d9df}header nav{margin-left:auto;display:flex;gap:19px}header a{color:white;font-size:13px}
+main{max-width:1550px;margin:auto;padding:28px 3vw;display:grid;grid-template-columns:255px minmax(0,1fr);gap:30px}
+aside{position:sticky;top:15px;align-self:start;display:flex;flex-direction:column;max-height:calc(100vh - 40px);gap:9px}
+#list{overflow:auto;scrollbar-width:thin;padding:0 6px 6px 2px}
+#list button{display:block;width:100%;border:1px solid transparent;padding:6px 7px;background:transparent;font:13px/1.4 var(--mono)}
+#list button:hover{background:#e8eeee}#list [aria-current=true]{background:#d6efe9;color:#005c50;font-weight:bold}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,2.2vw,34px);line-height:1.15;letter-spacing:-.03em}h2{font-size:17px}
+h3,label,.kicker{font-size:11px;letter-spacing:.09em;text-transform:uppercase;font-weight:700;color:var(--muted)}
+h3{margin:18px 6px 5px}small,.muted{color:var(--muted);font-size:13px}
+#counts{margin:7px 0 20px}.row{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+#topic{flex:1;max-width:100%;font-weight:600}#guide{background:#e6f4f0;border-left:3px solid var(--teal);padding:13px 15px;margin-top:10px}
+#guide button{padding:4px 8px;font:13px var(--mono);color:#006054;margin:0 6px 6px 0}
+#guide p{max-width:85ch}.panel{margin-top:20px;background:white;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+#focus{padding:19px 21px}#focus h2{overflow-wrap:anywhere;font:600 19px var(--mono);margin:4px 0 7px}
+#focus .kicker{color:var(--teal)}#path{overflow-wrap:anywhere;display:block;font:12px/1.6 var(--mono);margin-top:7px}
+#graph{background:radial-gradient(#dbe4e5 .85px,transparent 1px) 0 0/14px 14px,#f6f9fa;border-block:1px solid var(--line);padding:20px 17px 24px;position:relative;container-type:inline-size}
+.map{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.92fr) minmax(0,1fr);gap:6%;align-items:center;position:relative}
+#lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.stack{display:grid;gap:9px;min-width:0}.node,#center{position:relative;min-width:0;box-shadow:0 2px 3px #20343808;padding:10px 11px;border-radius:8px;overflow-wrap:anywhere}
+.node{border-left:3px solid #527eb3}.right .node{border-left-color:var(--teal)}
+.node b,#center b{display:block;font:600 13px/1.35 var(--mono)}
+.node small,#center small{display:block;font-size:12px;margin-top:4px}
+#center{background:#163b43;color:white;padding:16px 12px}#center small{color:#c0e8df}#center b{font-size:15px}
+.labels{display:grid;grid-template-columns:1fr .92fr 1fr;gap:6%;margin-bottom:15px}.labels span:first-child{color:#355e8d}.labels span:last-child{color:var(--teal)}
+.more{padding:4px 8px;font-size:12px;color:var(--teal);justify-self:start}
+#symbols{padding:0 19px 15px;overflow-wrap:anywhere}summary{cursor:pointer;padding:15px 0;font-weight:600}
+#symbols span{display:inline-block;font:12px/1.6 var(--mono);margin:0 6px 6px 0;border-radius:5px;padding:3px 7px;background:#f1f5f6;max-width:100%}
+#symbols em{color:var(--teal);font-style:normal}footer{margin-top:13px;max-width:95ch}
+.mobile{display:none}
+@container (max-width:560px){
+.map{display:flex;flex-direction:column;align-items:stretch;gap:13px}.labels,#lines{display:none}
+.mobile{display:block}#center{order:-1}.stack{grid-template-columns:1fr}.node{padding:8px 10px}
+}
+@media(max-width:900px){main{grid-template-columns:1fr;padding:19px 4vw;gap:16px}aside{position:static;display:grid;grid-template-columns:1fr 1fr}
+aside label,#list{grid-column:1/-1}#list{max-height:145px;border-bottom:1px solid var(--line)}#list button{display:inline-block;width:auto}
+header{gap:9px}header nav{margin:0;width:100%}#topic{flex-basis:100%}#list h3{margin-top:7px}}
+</style>
+<header>
+<svg width="26" height="28" viewBox="0 0 26 28" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 8v12M6 17c0-6 14 0 14-9"/><circle cx="6" cy="5" r="3"/><circle cx="6" cy="23" r="3"/><circle cx="20" cy="5" r="3"/></svg>
+<strong>EVA</strong><span> / &nbsp; Projektübersicht</span><nav><a href="CODEBASE.md">Wegweiser</a><a href="CODEBASE-INDEX.md">Dateiindex</a><a href="AGENTS.md">Agenten</a></nav>
+</header>
+<main>
+<aside>
+<label for="query">Dateien &amp; Symbole</label>
+<input id="query" type="search" placeholder="Datei, Pfad, Methode …" autocomplete="off">
+<select id="group" aria-label="Bereich"><option value="">Alle Bereiche</option></select>
+<div id="list"></div>
+</aside>
+<section style="min-width:0">
+<h1>Codebasis und Abhängigkeiten</h1>
+<p class="muted" id="counts"></p>
+<div id="warnings" role="status" hidden></div>
+<div class="row"><label for="topic">Was möchtest du ändern?</label><select id="topic"><option value="">Aufgabe wählen …</option></select></div>
+<div id="guide" hidden></div>
+<div class="panel">
+<div id="focus" aria-live="polite">
+<div class="row"><div><div class="kicker" id="area"></div><h2 id="name"></h2></div><button id="copy">Pfad kopieren</button></div>
+<p id="role"></p><a id="path" target="_blank" rel="noopener"></a>
+</div>
+<div id="graph">
+<div class="labels kicker"><span id="inLabel"></span><span>Ausgewählt</span><span id="outLabel"></span></div>
+<div class="map" id="map">
+<svg id="lines" aria-hidden="true"><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#728e99"/></marker></defs><g></g></svg>
+<div class="stack" id="incoming"></div><div id="center"></div><div class="stack right" id="outgoing"></div>
+</div>
+</div>
+<details id="symbols" open><summary></summary><div></div></details>
+</div>
+<footer class="muted">Pfeile führen von der verweisenden Datei zum Ziel. Die Zeile nennt den ersten Fundort in der Quelle. Eine Unity-GUID kann auch auf eine deaktivierte Komponente verweisen. Die Ansicht zeigt direkte Verbindungen der ausgewählten Datei. Dynamische Aufrufe sind nur teilweise erfasst.</footer>
+</section>
+</main>
+<script>
+const {files,edges,tasks,revision,warnings}=/*DATA*/;
+const $=id=>document.getElementById(id);
+const base=p=>p.split('/').pop();
+const all=Object.keys(files);
+const groups=[...new Set(all.map(p=>files[p].group))].sort((a,b)=>a.localeCompare(b,'de'));
+function current(){
+ try{
+  const p=decodeURIComponent(location.hash.slice(1));
+  if(Object.hasOwn(files,p))return p;
+ }catch{}
+ return Object.hasOwn(files,'Backend/server.py')?'Backend/server.py':all[0];
+}
+const match=(s,q)=>s.toLowerCase().includes(q);
+function make(tag,content,cls){
+ const e=document.createElement(tag);e.textContent=content;if(cls)e.className=cls;return e;
+}
+function fileButton(p,cls){
+ const b=make('button','',cls);b.title=p;b.onclick=()=>{
+  location.hash=encodeURIComponent(p);
+  if($('focus').getBoundingClientRect().top<0)$('focus').scrollIntoView();
+ };
+ b.append(make(cls?'b':'span',base(p)));
+ return b;
+}
+$('counts').textContent=all.length+' Dateien · '+all.filter(p=>files[p].code).length+' Quell- und Skriptdateien · '+edges.length+' Verweise · '+tasks.length+' Aufgaben · Stand '+revision;
+if(warnings.length){
+ $('warnings').hidden=false;
+ for(const w of warnings)$('warnings').append(make('p',w));
+}
+for(const g of groups)$('group').add(new Option(g,g));
+tasks.forEach(([title],i)=>$('topic').add(new Option(title,i)));
+function guide(){
+ const t=tasks[$('topic').value], box=$('guide');box.hidden=!t;box.replaceChildren();
+ if(t){for(const p of t[1])box.append(fileButton(p));box.append(make('p',t[2]));location.hash=encodeURIComponent(t[1][0])}
+}
+function list(){
+ const q=$('query').value.trim().toLowerCase().replaceAll('\\','/'),group=$('group').value;
+ const host=$('list');host.replaceChildren();
+ for(const g of groups){
+  if(group&&g!==group)continue;
+  const paths=all.filter(p=>files[p].group===g&&match([p,files[p].role,...Object.keys(files[p].symbols)].join(' '),q));
+  if(!paths.length)continue;
+  host.append(make('h3',g+' · '+paths.length));
+  for(const p of paths){
+   const b=fileButton(p);if(p===current())b.setAttribute('aria-current','true');
+   if(['requirements.txt','cheat_sheet.tex','setup_guide.tex'].includes(base(p)))b.textContent=p;
+   if(q){
+    const hit=Object.entries(files[p].symbols).find(([s])=>match(s,q));
+    if(hit&&!match(p,q))b.append(make('small',' · '+hit[0]+' L'+hit[1]));
+   }
+   host.append(b);
+  }
+ }
+ if(!host.childElementCount)host.append(make('p','Keine Treffer. Suche oder Bereich ändern.','muted'));
+}
+function side(input,expanded=false){
+ const host=$(input?'incoming':'outgoing'), label=$(input?'inLabel':'outLabel');
+ const refs=edges.filter(e=>e[input?1:0]===current());
+ const other=e=>e[input?0:1];
+ refs.sort((a,b)=>Number(files[other(b)].code)-Number(files[other(a)].code));
+ label.textContent=(input?'Referenziert von':'Verweist auf')+' · '+refs.length;
+ host.replaceChildren(make('div',label.textContent,'mobile kicker'));
+ for(const edge of refs.slice(0,expanded?refs.length:6)){
+  const b=fileButton(other(edge),'node');
+  b.append(make('small',edge[2]+' · Z. '+edge[3]));host.append(b);
+ }
+ if(!refs.length)host.append(make('small','Keine erfassten Verweise'));
+ if(refs.length>6){
+  const btn=make('button',expanded?'Weniger anzeigen':'+ '+(refs.length-6)+' weitere','more');
+  btn.onclick=()=>{side(input,!expanded);draw()};host.append(btn);
+ }
+}
+function draw(){
+ const layer=$('lines').querySelector('g');layer.replaceChildren();
+ if(!$('lines').clientWidth)return;
+ const rect=$('map').getBoundingClientRect();
+ function line(a,b){
+  const x=a.right-rect.left,y=a.top+a.height/2-rect.top,u=b.left-rect.left-2,v=b.top+b.height/2-rect.top;
+  const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+  path.setAttribute('d','M'+x+' '+y+' C'+(x+u)/2+' '+y+' '+(x+u)/2+' '+v+' '+u+' '+v);
+  path.setAttribute('fill','none');path.setAttribute('stroke','#728e99');path.setAttribute('stroke-width','1.4');
+  path.setAttribute('marker-end','url(#arrow)');layer.append(path);
+ }
+ const c=$('center').getBoundingClientRect();
+ for(const b of $('incoming').querySelectorAll('.node'))line(b.getBoundingClientRect(),c);
+ for(const b of $('outgoing').querySelectorAll('.node'))line(c,b.getBoundingClientRect());
+}
+function display(){
+ const p=current(),f=files[p];
+ if($('topic').value&&!tasks[$('topic').value][1].includes(p)){
+  $('topic').value='';$('guide').hidden=true;
+ }
+ $('name').textContent=base(p);$('area').textContent=f.group;$('role').textContent=f.role;
+ $('path').textContent=p;$('path').href='./'+p.split('/').map(encodeURIComponent).join('/');$('copy').textContent='Pfad kopieren';
+ $('center').replaceChildren(make('b',base(p)),make('small',f.group));
+ list();side(true);side(false);
+ const symbols=Object.entries(f.symbols).sort((a,b)=>a[1]-b[1]);
+ $('symbols').hidden=!symbols.length;
+ $('symbols').querySelector('summary').textContent='Symbole und Zeilen · '+symbols.length;
+ const items=$('symbols').querySelector('div');items.replaceChildren();
+ for(const [name,n] of symbols){const s=make('span',name+' ');s.append(make('em','L'+n));items.append(s)}
+ draw();
+}
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(current());$('copy').textContent='Kopiert'}
+ catch{const s=window.getSelection();s.selectAllChildren($('path'));$('copy').textContent='Markiert · Strg+C'}
+};
+$('topic').onchange=guide;$('query').oninput=list;$('group').onchange=list;
+$('query').onkeydown=e=>{if(e.key==='Enter')$('list').querySelector('button')?.click()};
+window.addEventListener('hashchange',display);
+new ResizeObserver(draw).observe($('map'));
+display();
+// A sibling script works for local files without a server or network access.
+if(location.protocol==='file:'){
+ let pending=false;
+ function checkVersion(){
+  if(document.hidden||pending)return;
+  pending=true;
+  const script=document.createElement('script');
+  script.src='codebase-version.js?v='+Date.now();
+  script.onload=script.onerror=()=>{
+   script.remove();pending=false;
+   if(window.evaCodeRevision&&window.evaCodeRevision!==revision){
+    try{
+     if(sessionStorage.getItem('evaReload')===window.evaCodeRevision)return;
+     sessionStorage.setItem('evaReload',window.evaCodeRevision);
+     sessionStorage.setItem('evaView',JSON.stringify([$('query').value,$('group').value]));
+    }catch{}
+    location.reload();
+   }
+  };
+  document.head.append(script);
+ }
+ try{
+  if(sessionStorage.getItem('evaReload')===revision){
+   const [q,g]=JSON.parse(sessionStorage.getItem('evaView'));
+   $('query').value=q;$('group').value=g;list();
+   sessionStorage.removeItem('evaReload');sessionStorage.removeItem('evaView');
+  }
+ }catch{}
+ window.setInterval(checkVersion,3000);
+ document.addEventListener('visibilitychange',checkVersion);
+}
+</script>
+</html>

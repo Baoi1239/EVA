@@ -290,6 +290,18 @@ public static class LowerPlaybackCheck
         Call("Miss");
         Check(!Offer(2,970) && !Offer(2,1020) && Offer(2,1070),"stable return");
         Check(!Fresh(1221),"silent stream");
+        foreach (int interval in new[] { 160, 200 })
+        {
+            Call("Clear");
+            Check(!Offer(0, 0) && !Offer(0, interval) && Offer(0, 2 * interval), "slow start");
+            for (int i = 3; i < 25; ++i)
+            {
+                Check(!Fresh((i - 1) * interval + 155), "slow stream must still fade");
+                Check(Offer(0, i * interval), "stable slow stream restarted");
+            }
+        }
+        Call("Clear");
+        Check(!Offer(0, 0) && !Offer(0, 260) && !Offer(0, 520), "long gaps confirmed");
         Debug.Log("[LowerQA] PASS pose hold, silence, jump and recovery");
     }
 }

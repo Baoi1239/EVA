@@ -14,6 +14,7 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
     private Slider strengthSlider;
     private Text percentageText;
     private Text statusText;
+    private Text actionCaption;
     private int lastTrackedParts = -1;
     private EVAHandMirroring hands;
 
@@ -44,10 +45,11 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
     private void Update()
     {
         if (!statusText || !receiver || !mirroring) return;
+        actionCaption.text = receiver.RetryRequired ? "Erneut starten" : "Neu kalibrieren";
         if (!receiver.HasFreshPose)
         {
             lastTrackedParts = -1;
-            statusText.text = receiver.IsConnected ? receiver.LastStatus : "Pose-Dienst nicht verbunden";
+            statusText.text = receiver.LastStatus;
             return;
         }
         if (!mirroring.IsCalibrated)
@@ -133,6 +135,7 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
         });
         var caption = CreateText("Neu kalibrieren", panel, "Neu kalibrieren", 20,
             new Vector2(22,-202), new Vector2(200,38), Color.white);
+        actionCaption = caption;
         caption.alignment = TextAnchor.MiddleCenter;
         var buttonRoot = CreateRect("Calibration Button", panel);
         buttonRoot.anchorMin = buttonRoot.anchorMax = caption.rectTransform.anchorMin;
@@ -143,7 +146,11 @@ public sealed class EVAMirroringDemoUI : MonoBehaviour
         background.color = new Color(.14f,.28f,.4f);
         var button = buttonRoot.gameObject.AddComponent<Button>();
         button.targetGraphic = background;
-        button.onClick.AddListener(() => mirroring?.RequestCalibration());
+        button.onClick.AddListener(() =>
+        {
+            if (receiver && receiver.RetryRequired) receiver.RetrySource();
+            mirroring?.RequestCalibration();
+        });
         caption.transform.SetAsLastSibling();
     }
 

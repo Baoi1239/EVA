@@ -296,7 +296,8 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
 
         if (snapshot == null)
         {
-            LoseTracking();
+            // Preserve the calibration window until the receiver changes generation.
+            FadeTracking();
         }
         else if (snapshot != previousSnapshot)
         {
@@ -337,10 +338,15 @@ public sealed class EVALowerBodyMirroring : MonoBehaviour
 
     public void LoseTracking()
     {
+        stableSince = -1;
+        FadeTracking();
+    }
+
+    private void FadeTracking()
+    {
         seedFilters = true;
         Left.ResetFilters();
         Right.ResetFilters();
-        stableSince = -1;
         Left.tracked = Right.tracked = Left.footTracked = Right.footTracked = false;
         Left.planted = Right.planted = Left.hasTarget = Right.hasTarget = false;
     }

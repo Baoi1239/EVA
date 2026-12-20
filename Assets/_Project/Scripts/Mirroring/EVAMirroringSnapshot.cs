@@ -13,7 +13,11 @@ public struct EVAMirroringRegionMask
     internal bool Contains(int index)
     {
         if (index < 11) return head;
-        if (index == 11 || index == 12 || index == 23 || index == 24) return torso;
+        // A shoulder or hip is shared by the trunk and its corresponding limb.
+        if (index == 11) return torso || leftArm;
+        if (index == 12) return torso || rightArm;
+        if (index == 23) return torso || leftLeg;
+        if (index == 24) return torso || rightLeg;
         if (index < 23) return index % 2 == 1 ? leftArm : rightArm;
         return index % 2 == 1 ? leftLeg : rightLeg;
     }

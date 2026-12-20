@@ -7,6 +7,8 @@ using UnityEngine;
 internal sealed class EVAPoseContinuity
 {
     private const float HoldSeconds = 0.15f;
+    // Let the renderer fade before declaring a break in a slow capture stream.
+    private const int MaxSampleGapMs = 250;
 
     internal EVAPoseFrame Accepted { get; private set; }
     internal int Generation { get; private set; }
@@ -14,6 +16,7 @@ internal sealed class EVAPoseContinuity
     private float acceptedAt;
     private EVAPoseFrame candidate;
     private long candidateStart;
+    private float candidateAt;
     private int candidateCount;
 
     private readonly EVAPoseFrame[] lastGood = new EVAPoseFrame[4];
@@ -38,22 +41,25 @@ internal sealed class EVAPoseContinuity
         var regions = ResolvePythonRegions(frame);
         long stamp = frame.sourceTimestampMs;
 
-        bool torsoContinuous = Fresh(now)
+        bool torsoContinuous = Accepted != null
+            && now - acceptedAt <= MaxSampleGapMs * .001f
             && stamp > Accepted.sourceTimestampMs
-            && stamp - Accepted.sourceTimestampMs <= 150
+            && stamp - Accepted.sourceTimestampMs <= MaxSampleGapMs
             && !TorsoJump(Accepted, frame);
 
         if (!torsoContinuous)
         {
             if (candidate == null
                 || stamp <= candidate.sourceTimestampMs
-                || stamp - candidate.sourceTimestampMs > 250
+                || stamp - candidate.sourceTimestampMs > MaxSampleGapMs
+                || now - candidateAt > MaxSampleGapMs * .001f
                 || TorsoJump(candidate, frame))
             {
                 candidateStart = stamp;
                 candidateCount = 0;
             }
             candidate = frame;
+            candidateAt = now;
             candidateCount++;
             if (candidateCount < 3 || stamp - candidateStart < 100)
                 return false;

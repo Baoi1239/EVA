@@ -18,7 +18,9 @@ Die Szene `Assets/_Project/Scenes/MirroringDemo.unity` spiegelt Kopf, Rumpf, Arm
 
 Für die Beine bleibe nach der Oberkörperkalibrierung eine weitere Sekunde aufrecht und ruhig stehen. Sobald links und rechts **Bein + Fuß** erscheint, gehe in die Hocke, hebe ein Knie und rolle einen Fuß ab. Prüfe beim rechten Knieheben EVAs linken Fuß und den gegenüberliegenden Standfuß. **Neu kalibrieren** erfasst die Standhöhe erneut.
 
-Für die Hände öffne und schließe beide Hände, strecke einzelne Finger aus und drehe die Handflächen. Die Finger brauchen im Bild genügend Platz und Licht; halte sie getrennt vom Körper. Ihre Erkennung beginnt unabhängig von der einsekündigen Körperkalibrierung. Fehlen einzelne Handmessungen bei weiter erkanntem Körper, hält EVA die letzte Handgelenkdrehung bis zu 120 ms. Bei längerem Ausfall blendet die Hand zur Grundanimation zurück. Die gemessene Handfläche gibt die räumliche Ausrichtung vor. EVA berücksichtigt dabei die Drehung, die der Unterarm bereits ausgeführt hat. Bei einem großen Richtungssprung wartet EVA auf eine zweite passende Messung. Die Handgelenkdrehung folgt mit höchstens 360° pro Sekunde. **Neu kalibrieren** startet auch die Erkennung der Handhaltung neu.
+Nach der Personenauswahl kann das Diagramm schon Handpunkte zeigen. **EVA bewegt Hände und Finger erst nach der Oberkörperkalibrierung.** Halte dafür beide Arme, Schultern, Hüften, Nase und Ohren eine Sekunde sichtbar. Öffne und schließe anschließend beide Hände, strecke einzelne Finger aus und drehe die Handflächen. Sorge für genügend Licht und halte die Hände vom Körper getrennt.
+
+Fehlen einzelne Handmessungen bei weiter erkanntem Körper, hält EVA die letzte Handgelenkdrehung bis zu 120 ms. Bei längerem Ausfall blendet die Hand zur Grundanimation zurück. Die gemessene Handfläche gibt die räumliche Ausrichtung vor. EVA berücksichtigt dabei die Drehung, die der Unterarm bereits ausgeführt hat. Bei einem großen Richtungssprung wartet EVA auf eine zweite passende Messung. Die Handgelenkdrehung folgt mit höchstens 360° pro Sekunde. **Neu kalibrieren** startet auch die Erkennung der Handhaltung neu.
 
 Der zweite Regler **Glättung** lässt sich zwischen 0 und 250 ms einstellen. Er startet bei 100 ms. Kleine Werte reagieren schneller, große Werte dämpfen unruhige Kamerapunkte stärker. Die Angabe beschreibt die Zeitkonstante des Filters. Zum Vergleichen dieselbe Bewegung bei gleicher Spiegelungsstärke wiederholen.
 
@@ -26,9 +28,13 @@ Beim Beenden von Play gibt der Dienst die Kamera frei. Mit **Strg+C** beendest d
 
 ### Zielperson und Entwicklungsvorschau
 
-Bei mehreren erkannten Personen bleibt EVA nach dem Handzeichen bei der ausgewählten Person. Ist die Zuordnung unklar, pausiert die Nachahmung. Nach mehr als einer Sekunde ohne sichere Zuordnung muss eine Person erneut die Hand heben.
+Für die erste Auswahl müssen beide Schultern und Hüften sichtbar sein. Fehlt bei der gewählten Person genau einer dieser vier Punkte, kann der Dienst sie bis zu 500 ms nach der letzten vollständigen Messung weiter zuordnen. Er schätzt den fehlenden Punkt nur für den Vergleich mit der letzten Rumpfgeometrie. Die Rumpfdrehung und das betroffene Gliedmaß fallen aus. Andere sichtbare Regionen können weiter folgen. Bei unklarer Zuordnung pausiert die Spiegelung. Nach mehr als einer Sekunde ohne sichere Zuordnung ist ein neues Handzeichen nötig.
 
-Für die Vorschau starte den Dienst mit `--preview` und öffne nach **Play** in Unity [die lokale Posevorschau](http://127.0.0.1:8766/preview). Das Bild zeigt die erkannten Skelette und markiert die Zielperson grün. **Standbild speichern** lädt den gerade angezeigten Frame als PNG herunter. Du kannst die Vorschau während des Mirrorings schließen und wieder öffnen. EVA verwendet für Aufnahme und Vorschau dieselbe Webcam. Personal Space verwendet weiterhin die Nutzerposition in seiner Unity-Szene.
+Starte den Dienst mit `--preview` und öffne nach **Play** den vollständigen **Vorschaulink aus dem Terminal** im lokalen Browser. Der Teil hinter `#` enthält den Zugangsschlüssel. Halte den Link privat. Der Browser tauscht den Schlüssel gegen ein Sitzungscookie ein und entfernt ihn aus der Adresszeile. Nach einem Dienstneustart brauchst du den neuen Link. Die Vorschau zeigt das gesamte Kamerabild einschließlich anderer Personen und markiert die Zielperson grün. **Standbild speichern** lädt den angezeigten Frame als PNG herunter. Die Vorschau nutzt dieselbe Webcam wie das Tracking und ist bei Playback und Replay deaktiviert.
+
+### Verbindungsfehler
+
+Starte Python und Unity unter demselben Windows-Benutzerkonto. Unity liest den Sitzungsschlüssel automatisch. Bei einem gemeldeten Kamerafehler beendet der Dienst die Verbindung. Unity versucht den Start bis zu dreimal erneut, in der Demo mit jeweils zwei Sekunden Abstand. Nach fünf Sekunden laufender Bilder beginnt die Zählung wieder bei null. Bleibt die Kamera aus, prüfe Geräteindex und Zugriff anderer Programme und klicke **Erneut starten**. Bei einem Aufzeichnungs- oder Replayfehler wartet Unity sofort auf diese Aktion. Details stehen im Terminal. Falls ein anderer Aufnahmepfad nötig ist, starte zuerst den Dienst mit dem neuen Pfad.
 
 ## Landmarks, Skelett und Tiefe ansehen
 
@@ -61,9 +67,27 @@ Die Folge läuft über den regulären WebSocket und wiederholt sich etwa alle 76
 | Gelenkwinkel | Gestreckte Arme und Beine, dann beide Ellbogen 22° und beide Knie 18° gebeugt. Anschließend beugt EVA nur den linken Ellbogen um 70°. |
 | Unterkörper | Stand, Kniebeuge, rechtes und linkes Knieheben, Fußdrehung, Abrollen, gemeinsame Hüft- und Schulterdrehung, verdeckte Fußspitze, verdecktes Bein und Rückkehr. |
 
+## Aufzeichnen und wiedergeben
+
+Im Verzeichnis `EVA\Mirroring` jeweils einen der folgenden Befehle verwenden. Beende den vorherigen Dienst mit **Strg+C**. Starte dann **Play** in Unity.
+
+```powershell
+# Webcam mit Aufzeichnung außerhalb des Projekts
+.\.venv\Scripts\python.exe .\pose_server.py --record "$env:LOCALAPPDATA\EVA\Aufnahmen\stand.jsonl"
+
+# Aufzeichnung in einer Schleife ohne Kamera abspielen
+.\.venv\Scripts\python.exe .\pose_server.py --replay "$env:LOCALAPPDATA\EVA\Aufnahmen\stand.jsonl"
+```
+
+Die Datei enthält Körper- und Handpunkte, Regionsmasken, Zeitstempel und die Auswahlkennung. Kamerabilder werden nicht aufgezeichnet. Behandle die Bewegungsdaten vertraulich. Auch `--playback --record` ist möglich. Der erste Start verwendet den angegebenen Namen. Weitere Starts desselben Dienstes verwenden `stand-002.jsonl`, `stand-003.jsonl` usw., auch nach einer Wiederverbindung. Vorhandene Dateien bleiben geschützt. Bei einem Namenskonflikt meldet der Dienst einen Fehler. Nach einem Dienstneustart beginnt die Zählung von vorn.
+
+Das Replay liest die Datei pro Durchlauf zeilenweise und behält die ursprünglichen Zeitabstände bei. Es prüft Schema, Punktzahlen, endliche Koordinaten und Zeitreihenfolge. Fehlerhafte Pose-Zeilen beenden die Wiedergabe mit einem Hinweis im Terminal. Ein Stopp unterbricht auch eine lange Aufnahmepause.
+
 ## Wie die Bewegung entsteht
 
-Der Python-Dienst verarbeitet die Webcam lokal mit MediaPipe Pose Landmarker auf der CPU. Ein Client verbindet sich mit `ws://127.0.0.1:8766`. Unity sendet beim Öffnen `{"type":"start","cameraIndex":0}`. Mit `{"type":"stop"}` quittiert der Dienst `idle` und der Empfänger verwirft die letzte Pose. Bei erneutem Start auf derselben Verbindung läuft die Sequenznummer weiter.
+Der Python-Dienst verarbeitet die Webcam lokal mit MediaPipe Pose Landmarker auf der CPU. Der native Client verbindet sich mit `ws://127.0.0.1:8766/`. Der Dienst akzeptiert am WebSocket nur den lokalen Host und Port, keinen Origin-Header und einen gültigen Header `Authorization: Bearer <Sitzungsschlüssel>`. Für jeden Dienststart erzeugt Python einen neuen Schlüssel in `%LOCALAPPDATA%\EVA\Mirroring\pose-8766.token` und entfernt ihn bei geordnetem Ende. Bei einem anderen Port ändert sich auch der Dateiname. Andere Prozesse mit Leserechten im selben Benutzerprofil können auf diesen Schlüssel zugreifen. Halte ihn aus Logs und Versionsverwaltung heraus.
+
+Unity sendet beim Öffnen `{"type":"start","cameraIndex":0}`. Mit `{"type":"stop"}` quittiert der Dienst `idle` und der Empfänger verwirft die letzte Pose. Bei erneutem Start auf derselben Verbindung läuft die Sequenznummer weiter. Endgültige Workerfehler melden `source_failed`, `record_failed` oder `replay_failed` und schließen die Verbindung mit Code 1011.
 
 Eine Pose liefert `schemaVersion: 1`, `coordinateSpace: "mediapipe_world_m"`, `sequence`, `sourceTimestampMs`, `valid` und bei erfolgreicher Erkennung 33 Weltpunkte in Metern mit `x`, `y`, `z`, `visibility` und `presence`. Optional enthält `hands` bis zu zwei Einträge mit `side` (`left` oder `right` der Person) und je 21 Hand-Weltpunkten in Metern. Deren Ursprung liegt im Zentrum der jeweiligen Hand; sie werden deshalb nicht als absolute Körperpunkte verwendet. Pose- und Handmodell verarbeiten dasselbe Kamerabild. Handgelenke in Bildkoordinaten ordnen die erkannten Hände den Pose-Armen zu. Der bisherige Oberkörper-Empfänger kann das zusätzliche Feld ignorieren. Übertragen werden ausschließlich Landmark-Daten und Statusmeldungen.
 
@@ -77,7 +101,28 @@ Eine Pose liefert `schemaVersion: 1`, `coordinateSpace: "mediapipe_world_m"`, `s
 
 Nach der Animator-Grundpose legt Unity zuerst die Beckenbewegung, dann die verbleibende Rumpfdrehung und danach die verbleibende Kopf- und Armbewegung auf das aktive Skelett. Die automatische Blicksteuerung ist in der Demo deaktiviert. Eine Region fällt aus, wenn ein benötigter Punkt weniger als 0,5 Konfidenz hat oder seine Richtung geometrisch unbrauchbar ist. Das Gewicht fährt über die volle Skala in 0,3 Sekunden zurück. Bei Verlust der gesamten Pose oder bei Sendestille hält Unity das letzte gültige Bewegungsziel bis 150 ms nach dessen Empfang und blendet dann zur Grundanimation. Bei der Wiedererkennung verlangt Unity mindestens drei zusammenhängende plausible Frames über mindestens 100 ms. Die Körperkalibrierung bleibt erhalten. Das Sprachbackend wird für die Demo nicht benötigt.
 
-Der Kameradienst prüft, ob mindestens drei von vier Schulter- und Hüftpunkten zuverlässig im Bild liegen und die räumliche Rumpfgeometrie plausibel ist. Lokal verzerrte Arm- oder Beinsegmente werden maskiert. Einen ungewöhnlich großen Sprung von Hand- oder Fußgelenk bei fast stillstehendem Ellbogen oder Knie bestätigt ein weiterer Messpunkt.
+Für die zeitliche Kontinuität dürfen bis zu 250 ms zwischen plausiblen Messungen liegen, sowohl bei der Aufnahme als auch beim Empfang. Bei stabilen 5 Hz kann die Anzeige also nach 150 ms kurz ausblenden, während die Kalibrierung weiter Messungen sammelt. Größere Lücken unterbrechen das Kalibrierfenster. Eine neue Person startet die Kalibrierung für Körper und Hände neu.
+
+Der Kameradienst prüft mindestens drei sichtbare Schulter- und Hüftpunkte. Nur vollständige Rumpfdaten fließen in die Prüfung der räumlichen Rumpfgeometrie und deren Referenzwerte ein. Lokal verzerrte Arm- oder Beinsegmente werden maskiert. Einen ungewöhnlich großen Sprung von Hand- oder Fußgelenk bei fast stillstehendem Ellbogen oder Knie bestätigt ein weiterer Messpunkt. Die Handzuordnung betrachtet je Seite höchstens eine der bis zu acht erkannten Hände und lässt mehrdeutige Zuordnungen aus.
+
+## Automatische Prüfungen ohne Kamera
+
+Ab der EVA-Wurzel die Python-Tests starten. Für den zusätzlichen Play-Test den Unity-Editor dieses Projekts vorher schließen.
+
+```powershell
+.\Mirroring\.venv\Scripts\python.exe -m unittest discover -s Mirroring -p "test_*.py" -v
+.\Mirroring\.venv\Scripts\python.exe Mirroring\test_pose_service.py --unity-fixture
+```
+
+Der zweite Befehl gibt `PORT=…` aus. Innerhalb von 150 Sekunden in einer zweiten PowerShell ab EVA starten und die ausgegebene Zahl eingeben.
+
+```powershell
+$port = Read-Host "Testport"
+$unity = "C:\Program Files\Unity\Hub\Editor\6000.3.12f1\Editor\Unity.exe"
+& $unity -batchmode -nographics -projectPath "$PWD" -executeMethod MirroringPlayCheck.Run -poseTestPort $port -logFile "$env:TEMP\eva-mirroring-play.log"
+```
+
+Der Test beendet Unity selbst. Kein `-quit` hinzufügen. Im Log muss `[MirroringPlay] PASS` stehen. Vier simulierte Kameraausfälle prüfen die Wiederholungsgrenze. Der Test betätigt anschließend den Neustartknopf und prüft bei 5 Hz die Kalibrierung, Handsteuerung, eine verdeckte Hüfte und einen Personenwechsel. Die Szene wird nicht gespeichert. Für die weiteren Batchprüfungen `EVAMirroringDemoBuilder.ValidateForBatch`, `WristPlaybackCheck.Run` und `LowerPlaybackCheck.Run` jeweils mit `-quit` ausführen. Die JSON-Datei für den Unterkörpertest ist weiter unten beschrieben.
 
 ## Gelenkwinkel und Avatarbindung am 2. Dezember 2026
 

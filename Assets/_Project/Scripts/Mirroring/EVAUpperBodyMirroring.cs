@@ -216,7 +216,7 @@ public sealed class EVAUpperBodyMirroring : MonoBehaviour
         {
             torso.tracked = face.tracked = left.tracked = right.tracked = false;
             seedFilters = true;
-            samples = 0;
+            // A new tracking generation resets samples. Render gaps alone do not.
         }
         else if (snapshot != previousSnapshot)
         {
@@ -342,7 +342,8 @@ public sealed class EVAUpperBodyMirroring : MonoBehaviour
     private bool ReadTorso(EVAMirroringSnapshot snapshot, out Quaternion orientation)
     {
         orientation = Quaternion.identity;
-        if (!snapshot.TryGetPoint(11, mirrorHorizontal, minimumConfidence, out var ls)
+        if (!snapshot.ValidRegions.torso
+            || !snapshot.TryGetPoint(11, mirrorHorizontal, minimumConfidence, out var ls)
             || !snapshot.TryGetPoint(12, mirrorHorizontal, minimumConfidence, out var rs)
             || !snapshot.TryGetPoint(23, mirrorHorizontal, minimumConfidence, out var lh)
             || !snapshot.TryGetPoint(24, mirrorHorizontal, minimumConfidence, out var rh))

@@ -111,7 +111,7 @@ public sealed class EVAHandMirroring : MonoBehaviour
         if (snapshot == null)
         {
             previousSnapshot = null;
-            left.hasCandidate = right.hasCandidate = false;
+            // Keep the first observation until the next sample or a new generation.
             left.tracked = right.tracked = false;
         }
         else if (snapshot != previousSnapshot)
@@ -211,7 +211,7 @@ public sealed class EVAHandMirroring : MonoBehaviour
         hand.missingSeconds = hand.tracked ? 0f : hand.missingSeconds + dt;
 
         if (!hand.tracked && hand.missingSeconds > .12f && hand.missingSeconds - dt <= .12f)
-            hand.hasFilter = hand.hasCandidate = false;
+            hand.hasFilter = false;
 
         // A missing hand packet in a continuing body stream need not move the wrist.
         float targetWeight = hand.tracked ? strength : 0f;

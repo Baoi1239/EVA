@@ -9,16 +9,35 @@ def visible(point):
             and all(isfinite(v) and 0 <= v <= 1 for v in (point.x, point.y)))
 
 
-def torso(pose, aspect):
-    if len(pose) != 33 or not all(visible(pose[i]) for i in (11, 12, 23, 24)):
+ANCHORS = (11, 12, 23, 24)
+
+
+def torso(pose, aspect, reference=None):
+    if len(pose) != 33:
         return None
+    points = {i: (pose[i].x * aspect, pose[i].y) for i in ANCHORS if visible(pose[i])}
+    complete = len(points) == 4
+    if not complete:
+        if len(points) != 3 or reference is None:
+            return None
+        # Estimate translation only for association. Never edit the original pose.
+        delta = tuple(sum(p[k] - reference.anchors[i][k] for i, p in points.items()) / 3
+                      for k in (0, 1))
+
+        def translated(i):
+            return tuple(a + b for a, b in zip(reference.anchors[i], delta))
+
+        if any(dist(p, translated(i)) > .25 * reference.size for i, p in points.items()):
+            return None
+        missing = next(i for i in ANCHORS if i not in points)
+        points[missing] = translated(missing)
     shoulder, hip = [
-        ((pose[a].x + pose[b].x) * aspect / 2, (pose[a].y + pose[b].y) / 2)
+        tuple((u + v) / 2 for u, v in zip(points[a], points[b]))
         for a, b in ((11, 12), (23, 24))
     ]
     size = dist(shoulder, hip)
     if size >= .02:
-        return tuple((a + b) / 2 for a, b in zip(shoulder, hip)), size
+        return tuple((a + b) / 2 for a, b in zip(shoulder, hip)), size, points if complete else None
     return None
 
 
@@ -27,6 +46,8 @@ class Track:
     center: tuple
     size: float
     seen: int
+    anchors: dict
+    last_full: int
     velocity: tuple = (0., 0.)
     raised: dict = field(default_factory=dict)
 
@@ -34,6 +55,7 @@ class Track:
 class PersonTracker:
     hold_ms = 1000
     lost_ms = 1000
+    partial_ms = 500
 
     def __init__(self):
         self.tracks = {}
@@ -49,7 +71,9 @@ class PersonTracker:
         for key in list(tracks):
             if now - tracks[key].seen > self.lost_ms:
                 del tracks[key]
-        candidates = {i: body for i, pose in enumerate(poses) if (body := torso(pose, aspect))}
+        target = tracks.get(self.target)
+        reference = target if target and now - target.last_full <= self.partial_ms else None
+        candidates = {i: body for i, pose in enumerate(poses) if (body := torso(pose, aspect, reference))}
         ids = list(tracks)
         costs = []
         for key in ids:
@@ -57,8 +81,12 @@ class PersonTracker:
             elapsed = min(now - track.seen, 250)
             predicted = tuple(p + v * elapsed for p, v in zip(track.center, track.velocity))
             row = {None: 1.25}
-            for i, (center, size) in candidates.items():
+            for i, (center, size, anchors) in candidates.items():
                 distance = dist(predicted, center) / track.size
+                if anchors is None and (key != self.target or distance > .5 or any(
+                        other != key and dist(center, t.center) <= t.size
+                        for other, t in tracks.items())):
+                    continue
                 if distance <= 1 and 2 / 3 <= size / track.size <= 1.5:
                     row[i] = distance
             costs.append(row)
@@ -79,7 +107,9 @@ class PersonTracker:
             if index is None or len(alternatives) != 1:
                 track.raised.clear()
                 continue
-            center, size = candidates[index]
+            center, size, anchors = candidates[index]
+            if anchors is not None:
+                track.anchors, track.last_full = anchors, now
             dt = now - track.seen
             if dt > 250:
                 track.raised.clear()
@@ -89,9 +119,11 @@ class PersonTracker:
         for index in candidates.keys() - reserved:
             if len(tracks) >= 4:
                 break
-            center, size = candidates[index]
+            center, size, anchors = candidates[index]
+            if anchors is None:
+                continue
             matched[index] = self.next_id
-            tracks[self.next_id] = Track(center, size, now)
+            tracks[self.next_id] = Track(center, size, now, anchors, now)
             self.next_id += 1
 
         progress = {}
